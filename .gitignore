@@ -30,6 +30,9 @@ tstfile
 *.off
 
 dastard
+farmer
 !dastard/
 .idea
 .vscode
+
+.DS_store
