@@ -19,10 +19,56 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync/atomic"
+	"time"
 
 	"github.com/usnistgov/dastard/packets"
 	"golang.org/x/net/ipv4"
 )
+
+type gapStats struct {
+	initialized bool
+	expectedSeq uint32
+
+	totalReceived uint64
+	totalMissing  uint64
+	gapEvents     uint64
+	maxGap        uint32
+	outOfOrder    uint64
+}
+
+func (g *gapStats) observe(seq uint32, payloadBytes int) (missing uint32, isGap bool) {
+	g.totalReceived++
+	if !g.initialized {
+		g.initialized = true
+		g.expectedSeq = seq + 1
+		return 0, false
+	}
+
+	// Signed 32-bit difference handles uint32 wraparound cleanly.
+	diff := int32(seq - g.expectedSeq)
+	switch {
+	case diff == 0:
+		g.expectedSeq = seq + 1
+		return 0, false
+
+	case diff > 0:
+		missing = uint32(diff)
+		g.totalMissing += uint64(missing)
+		g.gapEvents++
+		if missing > g.maxGap {
+			g.maxGap = missing
+		}
+		// Advance expectedSeq past the observed packet so subsequent packets align.
+		g.expectedSeq = seq + 1
+		return missing, true
+
+	default:
+		// diff < 0: late/reordered packet (or duplicate/wraparound anomaly)
+		g.outOfOrder++
+		return 0, false
+	}
+}
 
 // Global variable (boo!): how many low-order bits to remove from the 32-bit monitor values
 var bitshift int
@@ -144,7 +190,38 @@ func translate(packconn *ipv4.PacketConn, targetAddr *net.UDPAddr) {
 				log.Println("Packet generation error:", err)
 			}
 
-			// fmt.Println(packet)
+			var (
+				stats          gapStats
+				lastReport     = time.Now()
+				bytesThisWin   atomic.Uint64
+				pktsThisWin    atomic.Uint64
+				missingThisWin atomic.Uint64
+			)
+
+			seq := packet.SequenceNumber()
+			if missing, isGap := stats.observe(seq, payloadLen); isGap {
+				missingThisWin.Add(uint64(missing))
+				expectedJustSaw := seq - missing
+				if missing >= 10 || stats.gapEvents <= 20 {
+					log.Printf("GAP: saw seq=%d (0x%08x), expected=%d (0x%08x), missing=%d packets",
+						seq, seq, expectedJustSaw, expectedJustSaw, missing)
+				}
+			}
+			bytesThisWin.Add(uint64(payloadLen))
+			pktsThisWin.Add(1)
+
+			// Periodic health summary every 2 seconds
+			if now := time.Since(lastReport); now >= 2*time.Second {
+				secs := now.Seconds()
+				b := bytesThisWin.Swap(0)
+				pkts := pktsThisWin.Swap(0)
+				miss := missingThisWin.Swap(0)
+				mbps := float64(b) / (1024 * 1024) / secs
+				pps := float64(pkts) / secs
+				log.Printf("STATS: %.1f MB/s | %.0f pkt/s | window_lost=%d | total_lost=%d across %d gaps (max_gap=%d, ooo=%d)",
+					mbps, pps, miss, stats.totalMissing, stats.gapEvents, stats.maxGap, stats.outOfOrder)
+				lastReport = time.Now()
+			}
 
 			rewritePacket(packet)
 			newLen := packet.Length()
