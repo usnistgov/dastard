@@ -19,6 +19,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -68,6 +69,76 @@ func (g *gapStats) observe(seq uint32, payloadBytes int) (missing uint32, isGap 
 		g.outOfOrder++
 		return 0, false
 	}
+}
+
+type rateMonitor struct {
+	pkts    atomic.Uint64
+	bytes   atomic.Uint64
+	missing atomic.Uint64
+
+	seqMu          sync.Mutex
+	seqInitialized bool
+	expectedSeq    uint32
+	totalLost      atomic.Uint64
+	gapEvents      atomic.Uint64
+}
+
+func newRateMonitor() *rateMonitor {
+	return &rateMonitor{}
+}
+
+func (m *rateMonitor) recordPacket(seq uint32, pktBytes int) {
+	m.pkts.Add(1)
+	if pktBytes > 0 {
+		m.bytes.Add(uint64(pktBytes))
+	}
+
+	m.seqMu.Lock()
+	defer m.seqMu.Unlock()
+
+	if !m.seqInitialized {
+		m.seqInitialized = true
+		m.expectedSeq = seq + 1
+		return
+	}
+
+	diff := int32(seq - m.expectedSeq)
+	if diff > 0 {
+		gap := uint64(diff)
+		m.missing.Add(gap)
+		m.totalLost.Add(gap)
+		m.gapEvents.Add(1)
+		log.Printf("GAP: expected seq=%d (0x%08x), got seq=%d (0x%08x), missing=%d",
+			m.expectedSeq, m.expectedSeq, seq, seq, gap)
+	}
+	// Advance expectedSeq past seq so subsequent in-order packets match.
+	if diff >= 0 {
+		m.expectedSeq = seq + 1
+	}
+}
+
+func (m *rateMonitor) startPeriodicPrint(interval time.Duration) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for range ticker.C {
+			pkts := m.pkts.Swap(0)
+			b := m.bytes.Swap(0)
+			miss := m.missing.Swap(0)
+
+			secs := interval.Seconds()
+			pps := float64(pkts) / secs
+			mbps := float64(b) / (1024 * 1024) / secs
+			avgBytes := float64(0)
+			if pkts > 0 {
+				avgBytes = float64(b) / float64(pkts)
+			}
+
+			log.Printf("RATE: %.0f pkt/s | %.1f MB/s | avg=%.0f B/pkt | lost_win=%d | lost_total=%d (gaps=%d)",
+				pps, mbps, avgBytes, miss, m.totalLost.Load(), m.gapEvents.Load())
+		}
+	}()
 }
 
 // Global variable (boo!): how many low-order bits to remove from the 32-bit monitor values
@@ -158,6 +229,8 @@ func main() {
 }
 
 func translate(packconn *ipv4.PacketConn, targetAddr *net.UDPAddr) {
+	mon := newRateMonitor()
+	mon.startPeriodicPrint(2 * time.Second)
 
 	const batchSize = 32
 	readMsgs := make([]ipv4.Message, batchSize)
@@ -188,7 +261,9 @@ func translate(packconn *ipv4.PacketConn, targetAddr *net.UDPAddr) {
 			packet, err := packets.ReadPacket(&payloadReader)
 			if err != nil {
 				log.Println("Packet generation error:", err)
+				continue
 			}
+			mon.recordPacket(packet.SequenceNumber(), payloadLen)
 
 			var (
 				stats          gapStats
