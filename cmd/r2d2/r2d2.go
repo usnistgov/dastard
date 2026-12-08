@@ -263,7 +263,6 @@ func translate(packconn *ipv4.PacketConn, targetAddr *net.UDPAddr) {
 				log.Println("Packet generation error:", err)
 				continue
 			}
-			mon.recordPacket(packet.SequenceNumber(), payloadLen)
 
 			var (
 				stats          gapStats
@@ -274,6 +273,7 @@ func translate(packconn *ipv4.PacketConn, targetAddr *net.UDPAddr) {
 			)
 
 			seq := packet.SequenceNumber()
+			mon.recordPacket(seq, payloadLen)
 			if missing, isGap := stats.observe(seq, payloadLen); isGap {
 				missingThisWin.Add(uint64(missing))
 				expectedJustSaw := seq - missing
