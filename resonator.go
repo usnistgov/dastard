@@ -263,8 +263,27 @@ func (group *ResonatorGroup) fillMissingPackets() (bytesAdded, packetsAdded, fra
 	if len(group.queue) == 0 {
 		return
 	}
-	cap := group.queue[len(group.queue)-1].SequenceNumber() - group.lastSN
-	newq := make([]*packets.Packet, 0, cap)
+
+	// Find and upon return remember the sequence number of the last handled packet. We'll
+	// use this next time to detect missing packets.
+	lastSeq := group.queue[len(group.queue)-1].SequenceNumber()
+	defer func() {
+		group.lastSN = lastSeq
+	}()
+
+	// Source restarted sequence numbers (or duplicate/stale seq): resync lastSN without fabricating packets.
+	if lastSeq <= group.lastSN {
+		return
+	}
+
+	// Don't fill in an arbitrarily large gap with fake data. No more than `maxGap` packets.
+	const maxGap = 1000
+	gap := int(lastSeq - group.lastSN)
+	if gap > maxGap {
+		return
+	}
+
+	newq := make([]*packets.Packet, 0, gap)
 	snexpect := group.lastSN + 1
 	for _, p := range group.queue {
 		sn := p.SequenceNumber()
@@ -282,7 +301,6 @@ func (group *ResonatorGroup) fillMissingPackets() (bytesAdded, packetsAdded, fra
 	if packetsAdded > 0 {
 		group.queue = newq
 	}
-	group.lastSN = group.queue[len(group.queue)-1].SequenceNumber()
 	return
 }
 

@@ -9,6 +9,8 @@
 
 **0.3.11** October 2026-
 * Add program `r2d2` to convert monitor packets from RFSoC/Abaco -> µMUX-style "DASTARD" packets (issue 407).
+* Fix `packet` accessor methods to guard against missing shape or format TLV header info (PR 411).
+* Fix `ResonatorGroup.fillMissingPackets` so that only reasonable-sized gaps are filled (issue 412).
 
 **0.3.10** August 18, 2026
 * Minimum go version 1.25 (released August 2025).
