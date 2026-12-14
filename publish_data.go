@@ -458,10 +458,42 @@ type ArrowWriter struct {
 	NSamples        int
 	firstFrameTime  time.Time
 	allowedRowsLeft int
+	schema          *arrow.Schema
 	openFile        *os.File
 	builder         *array.RecordBuilder
 	writer          *ipc.Writer
 	socket          *zmq4.Socket
+}
+
+func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
+	if nsamples <= 0 {
+		return fmt.Errorf("nsamples must be positive, got %d", nsamples)
+	}
+	aw.NSamples = nsamples
+
+	// Define the data schema. This `pulseType`` means an array[uint16] of fixed size aw.NSamples
+	pulseType := arrow.FixedSizeListOf(int32(aw.NSamples), arrow.PrimitiveTypes.Uint16)
+	aw.schema = arrow.NewSchema([]arrow.Field{
+		{Name: "pulse", Type: pulseType, Nullable: false},
+		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
+		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
+		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int32, Nullable: false},
+	}, nil)
+
+	alloc := memory.NewGoAllocator()
+	if aw.builder != nil {
+		aw.builder.Release()
+	}
+	aw.builder = array.NewRecordBuilder(alloc, aw.schema)
+	return nil
+}
+
+// releaseArrowBuilder releases the Arrow RecordBuilder when this object is being freed.
+func (aw *ArrowWriter) releaseArrowBuilder() {
+	if aw.builder != nil {
+		aw.builder.Release()
+		aw.builder = nil
+	}
 }
 
 func (aw *ArrowWriter) StartSocket() error {
@@ -488,24 +520,10 @@ func (aw *ArrowWriter) OpenFile() error {
 	rawRowSizeEstimate := 20 + aw.NSamples*2
 	aw.allowedRowsLeft = ARROWMAXFILESIZE / rawRowSizeEstimate
 
-	// 1. Define the data schema
-	// This type means an array[uint16] of fixed size aw.NSamples
-	pulse_type := arrow.FixedSizeListOf(int32(aw.NSamples), arrow.PrimitiveTypes.Uint16)
-	schema := arrow.NewSchema([]arrow.Field{
-		{Name: "pulse", Type: pulse_type, Nullable: false},
-		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
-		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
-		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int32, Nullable: false},
-	}, nil)
-
-	// 2. Set up the memory allocator and Record Builder
-	alloc := memory.NewGoAllocator()
-	aw.builder = array.NewRecordBuilder(alloc, schema)
-
 	aw.LastFilename = fmt.Sprintf(aw.FilenamePattern, encodeFileNumber(aw.NextFileNumber), "arrows_WAL")
 	fp, err := os.Create(aw.LastFilename)
 	aw.openFile = fp
-	aw.writer = ipc.NewWriter(fp, ipc.WithSchema(schema))
+	aw.writer = ipc.NewWriter(fp, ipc.WithSchema(aw.schema))
 	return err
 }
 
@@ -542,12 +560,6 @@ func (aw *ArrowWriter) WriteRecords(records []*DataRecord) int {
 		return 0
 	}
 
-	// We prevent writing all Arrows IPC packet data to a ZMQ socket. See futher comment
-	// below at mp.StartSocket().
-	// if _, err := aw.socket.SendMessage(rec); err != nil {
-	// 	ProblemLogger.Println("zmq send error publishing an arrows batch of records:", err)
-	// }
-
 	aw.allowedRowsLeft -= len(records)
 	return len(records)
 }
@@ -556,10 +568,6 @@ func (aw *ArrowWriter) CloseFile() {
 	if aw.writer != nil {
 		aw.writer.Close()
 		aw.writer = nil
-	}
-	if aw.builder != nil {
-		aw.builder.Release()
-		aw.builder = nil
 	}
 	if aw.openFile != nil {
 		aw.openFile.Close()
@@ -588,11 +596,16 @@ type UnifiedPublisher struct {
 }
 
 func NewUniPub(nchan int, pattern string, nsamples int) *UnifiedPublisher {
-	mp := new(UnifiedPublisher)
-	mp.RecordsChan = make(chan []*DataRecord, 2*nchan)
-	mp.abort = make(chan struct{})
+	mp := &UnifiedPublisher{
+		RecordsChan: make(chan []*DataRecord, 2*nchan),
+		abort:       make(chan struct{}),
+	}
 	mp.FilenamePattern = pattern
 	mp.NSamples = nsamples
+	if err := mp.initArrowWriter(nsamples); err != nil {
+		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+	}
+
 	// By commenting out the mp.StartSocket(), we prevent writing all Arrows IPC packet data
 	// on port Ports.Arrows (=base+5). As of Oct 11, 2026, we think this feature is inefficient,
 	// confusing, and useless. Still, we'll leave the structure in place in case of future need.
@@ -617,6 +630,7 @@ func encodeFileNumber(n int) string {
 // When data writing is stopped, the abort channel will be closed, and this routine will exit.
 func (upub *UnifiedPublisher) PublishLoop() {
 	upub.OpenFile()
+	defer upub.releaseArrowBuilder()
 	defer upub.completeDirectory()
 	defer upub.CloseFile()
 
