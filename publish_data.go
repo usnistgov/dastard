@@ -465,11 +465,14 @@ type ArrowWriter struct {
 	NSamples        int
 	firstFrameTime  time.Time
 	allowedRowsLeft int
+	isWriting       bool
+	isPaused        bool
 	schema          *arrow.Schema
 	openFile        *os.File
 	builder         *array.RecordBuilder
 	writer          *ipc.Writer
 	socket          *zmq4.Socket
+	commands        chan any
 }
 
 func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
@@ -494,7 +497,30 @@ func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
 		aw.builder.Release()
 	}
 	aw.builder = array.NewRecordBuilder(alloc, aw.schema)
+	aw.commands = make(chan any)
 	return nil
+}
+
+type pauseWritingMessage struct {
+	pause bool
+}
+
+func (aw *ArrowWriter) SetPauseState(paused bool) {
+	aw.commands <- pauseWritingMessage{pause: paused}
+}
+
+type startWritingMessage struct {
+	filePattern string
+}
+
+func (aw *ArrowWriter) StartWriting(filePattern string) {
+	aw.commands <- startWritingMessage{filePattern: filePattern}
+}
+
+type stopWritingMessage struct{}
+
+func (aw *ArrowWriter) StopWriting() {
+	aw.commands <- stopWritingMessage{}
 }
 
 // releaseArrowBuilder releases the Arrow RecordBuilder when this object is being freed.
@@ -692,10 +718,7 @@ func encodeFileNumber(n int) string {
 // mp.LastChannelComplete() to indicate all channels have been checked).
 // When data writing is stopped, the abort channel will be closed, and this routine will exit.
 func (upub *UnifiedPublisher) PublishLoop() {
-	upub.OpenFile()
 	defer upub.releaseArrowBuilder()
-	defer upub.completeDirectory()
-	defer upub.CloseFile()
 
 	// Want to collect records for ARROWFILETICK (1 second), then dump one bunch to disk.
 	// This bunch time is a compromise: don't write to disk too frequently and keep bunches from
@@ -770,11 +793,12 @@ func (upub *UnifiedPublisher) PublishLoop() {
 		if len(pendingDisk) == 0 {
 			return
 		}
-		// sort pendingDisk queue by channel_number before building the merged RecordBatch:
+		// sort pendingDisk queue by channel_number before building the merged RecordBatch.
+		// use a stable sort to ensure that time-ordering is not changed
 		slices.SortStableFunc(pendingDisk, func(a, b *DataRecord) int {
 			return cmp.Compare(a.channelNumber, b.channelNumber)
 		})
-		upub.publishData(pendingDisk)
+		upub.writeData(pendingDisk)
 		pendingDisk = pendingDisk[:0]
 	}
 
@@ -788,20 +812,43 @@ func (upub *UnifiedPublisher) PublishLoop() {
 			flushZmq()
 		case <-diskTicker.C:
 			flushDisk()
+
+		// Handle important state changes here, to prevent race conditions where state
+		// changes during a ZMQ or disk flush.
+		case message := <-upub.commands:
+			switch v := message.(type) {
+			case startWritingMessage:
+				upub.OpenFile()
+				upub.isWriting = true
+				upub.isPaused = false
+			case stopWritingMessage:
+				flushDisk()
+				upub.CloseFile()
+				upub.completeDirectory()
+				upub.isWriting = false
+				upub.isPaused = false
+			case pauseWritingMessage:
+				upub.isPaused = v.pause
+			default:
+				// ignore other value types
+			}
+
 		case records := <-upub.RecordsChan:
 			// records will be nil once after all channels have been checked. However, we can ignore that.
 			if records == nil {
 				continue
 			}
 			pendingZmq = append(pendingZmq, records...)
-			pendingDisk = append(pendingDisk, records...)
+			if upub.isWriting && !upub.isPaused {
+				pendingDisk = append(pendingDisk, records...)
+			}
 		}
 	}
 }
 
 // Publish the slice of data collected from all channels.
 // Write them to a single Apache Arrow file.
-func (upub *UnifiedPublisher) publishData(records []*DataRecord) {
+func (upub *UnifiedPublisher) writeData(records []*DataRecord) {
 
 	// Rotate to the next file whenever:
 	// a) The file would exceed the max allowed size (estimated by counting records), or

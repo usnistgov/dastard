@@ -232,6 +232,18 @@ func (ds *AnySource) Stop() error {
 		return nil
 	}
 	ds.sourceState = Stopping
+
+	//
+	for _, dsp := range ds.processors {
+		dsp.RemovePubRecords()
+		dsp.RemovePubSummaries()
+		dsp.UniPub = nil
+	}
+	ds.processors = nil
+	if ds.unipub != nil {
+		close(ds.unipub.abort)
+		ds.unipub = nil
+	}
 	closeIfOpen(ds.abortSelf)
 	ds.sourceStateLock.Unlock()
 
@@ -677,6 +689,9 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 		for _, dsp := range ds.processors {
 			dsp.DataPublisher.SetPause(true)
 		}
+		if ds.unipub != nil {
+			ds.unipub.SetPauseState(true)
+		}
 		ds.writingState.Paused = true
 
 	case strings.HasPrefix(requestStr, "UNPAUSE"):
@@ -693,6 +708,9 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 		for _, dsp := range ds.processors {
 			dsp.DataPublisher.SetPause(false)
 		}
+		if ds.unipub != nil {
+			ds.unipub.SetPauseState(true)
+		}
 		ds.writingState.Paused = false
 
 	case strings.HasPrefix(requestStr, "STOP"):
@@ -703,11 +721,7 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 		}
 
 		if ds.unipub != nil {
-			for _, dsp := range ds.processors {
-				dsp.DataPublisher.UniPub = nil
-			}
-			close(ds.unipub.abort)
-			ds.unipub = nil
+			ds.unipub.StopWriting()
 		}
 		err := ds.writingState.Stop()
 		if ds.db != nil {
@@ -847,12 +861,10 @@ func (ds *AnySource) writeControlStart(config *WriteControlConfig) error {
 	writeMetadata(metadataFilename, ds, datecode, runnumber, config)
 
 	if config.WriteArrows {
-		ds.unipub = NewUniPub(ds.Nchan(), filenamePattern, NSamples)
-		go ds.unipub.PublishLoop()
-		for _, dsp := range ds.processors {
-			dsp.DataPublisher.UniPub = ds.unipub
+		if ds.unipub != nil {
+			ds.unipub.StartWriting(filenamePattern)
 		}
-		// After this function ends, launch farmer as a separate process
+		// Launch farmer as a separate process, as soon as this function ends
 		defer func() {
 			directory := path.Dir(filenamePattern)
 			cmd := exec.Command("farmer", directory)
@@ -1100,6 +1112,12 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		EdgeRising:    true,
 		LevelTrigger:  false,
 		LevelLevel:    4000,
+	}
+
+	ds.unipub = NewUniPub(ds.Nchan(), filenamePattern, NSamples)
+	go ds.unipub.PublishLoop()
+	for _, dsp := range ds.processors {
+		dsp.DataPublisher.UniPub = ds.unipub
 	}
 
 	for channelIndex := range ds.processors {
