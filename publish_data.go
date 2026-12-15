@@ -447,7 +447,7 @@ func startSocket(port int, converter func(*DataRecord) [][]byte) (chan []*DataRe
 	return pubchan, nil
 }
 
-const ARROWBUNCHTIME = time.Second * 5
+const ARROWBUNCHTIME = time.Second * 1
 const ARROWFILETIME = time.Minute * 10
 const ARROWMAXFILESIZE = 500_000_000
 
@@ -472,6 +472,8 @@ func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
 	aw.NSamples = nsamples
 
 	// Define the data schema. This `pulseType`` means an array[uint16] of fixed size aw.NSamples
+	// Even though some channels are actually [int16], we will unify the treatment here, and leave it
+	// to consumers to re-cast as [int16] when necessary.
 	pulseType := arrow.FixedSizeListOf(int32(aw.NSamples), arrow.PrimitiveTypes.Uint16)
 	aw.schema = arrow.NewSchema([]arrow.Field{
 		{Name: "pulse", Type: pulseType, Nullable: false},
@@ -634,28 +636,35 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	defer upub.completeDirectory()
 	defer upub.CloseFile()
 
-	// Make an empty slice of capacity 100
+	// Want to collect records for ARROWBUNCHTIME (1 second), then dump one bunch.
+	// This bunch time is a compromise: don't write to disk too frequently and keep bunches from
+	// being small and inefficient, but also don't put many minutes of data at risk of loss.
+	ticker := time.NewTicker(ARROWBUNCHTIME)
+	defer ticker.Stop()
+
+	// Make an empty slice of capacity 100 to hold the *DataRecord values
 	queuedRecords := make([]*DataRecord, 0, 100)
+	flush := func() {
+		if len(queuedRecords) == 0 {
+			return
+		}
+		upub.publishData(queuedRecords)
+		queuedRecords = queuedRecords[:0]
+	}
+
 	for {
 		select {
 		case <-upub.abort:
-			upub.publishData(queuedRecords)
+			flush()
 			return
+		case <-ticker.C:
+			flush()
 		case records := <-upub.RecordsChan:
 			// records will be nil once after all channels have been checked. However, we can ignore that.
 			if records == nil {
 				continue
 			}
 			queuedRecords = append(queuedRecords, records...)
-
-			// Want to collect records for ARROWBUNCHTIME (5 seconds), then dump one bunch.
-			// This bunch time is a compromise: don't write to disk too frequently and keep bunches from
-			// being small and inefficient, but also don't put many minutes of data at risk of loss.
-			nq := len(queuedRecords)
-			if nq > 0 && queuedRecords[nq-1].trigTime.Sub(queuedRecords[0].trigTime) > ARROWBUNCHTIME {
-				upub.publishData(queuedRecords)
-				queuedRecords = queuedRecords[:0]
-			}
 		}
 	}
 }
