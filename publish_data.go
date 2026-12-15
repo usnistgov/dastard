@@ -567,6 +567,14 @@ func (aw *ArrowWriter) OpenFile() error {
 	return err
 }
 
+func (aw *ArrowWriter) currentOpenFilename() *string {
+	if !aw.isWriting || aw.isPaused || aw.openFile == nil || aw.LastFilename == "" {
+		return nil
+	}
+	base := path.Base(aw.LastFilename)
+	return &base
+}
+
 type zmqFrame0Meta struct {
 	IsWriting         bool         `json:"is_writing"`
 	OpenFile          *string      `json:"open_file"`
@@ -724,6 +732,13 @@ func encodeFileNumber(n int) string {
 	return fmt.Sprintf("all_pulses_%3.3d", n)
 }
 
+type zmqPublishState struct {
+	ipcBuf   bytes.Buffer
+	jsonBuf  bytes.Buffer
+	batchSeq uint64
+	meta     zmqFrame0Meta
+}
+
 // PublishLoop is the UnifiedPublisher's long-running goroutine.
 // It collects records from all channels into a single slice of *DataRecord,
 // and publishes them together when a nil slice arrives (caused by the DataSource calling
@@ -745,122 +760,30 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	// Make empty slices of reasonable (?) initial capacity to hold the *DataRecord values
 	pendingZmq := make([]*DataRecord, 0, 256)
 	pendingDisk := make([]*DataRecord, 0, 1024)
-
-	var ipcBuf bytes.Buffer
-	var jsonBuf bytes.Buffer
-	var batchSeq uint64
-	meta := zmqFrame0Meta{
-		IsWriting:         false,
-		OpenFile:          nil,
-		RunID:             nil, // TODO: remove or learn from data
-		ChannelGroups:     upub.ChanGroups,
-		SamplesPerPulse:   upub.NSamples,
-		Presamples:        upub.NPresamples,
-		TimebaseS:         upub.Frametime,
-		VoltsPerArb:       1e-5, // TODO: remove or learn from data
-		SubframeDivisions: upub.SubframeDiv,
-	}
-	flushZmq := func() {
-		if len(pendingZmq) == 0 {
-			return
-		}
-		defer func() {
-			pendingZmq = pendingZmq[:0]
-		}()
-
-		rec, ok := upub.buildRecordBatch(pendingZmq)
-		if !ok {
-			return
-		}
-		defer rec.Release()
-
-		if err := serializeSingleBatchIPCStream(&ipcBuf, upub.schema, rec); err != nil {
-			ProblemLogger.Println("arrow ipc serialize error for zmq:", err)
-			return
-		}
-
-		// Populate `meta` from your active run/channel state and `batchSeq`.
-		meta.BatchSeq = batchSeq
-		batchSeq++
-
-		jsonBuf.Reset()
-		enc := json.NewEncoder(&jsonBuf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(meta); err != nil {
-			ProblemLogger.Println("zmq metadata json encode error:", err)
-			return
-		}
-		// Trim trailing newline added by json.Encoder.Encode so Frame 0 is clean JSON bytes.
-		metaBytes := bytes.TrimSuffix(jsonBuf.Bytes(), []byte("\n"))
-
-		if err := upub.sendTwoFrameArrow(metaBytes, ipcBuf.Bytes()); err != nil {
-			ProblemLogger.Println("zmq send error publishing arrow batch:", err)
-		}
-	}
-
-	flushDisk := func() {
-		if len(pendingDisk) == 0 {
-			return
-		}
-		// sort pendingDisk queue by channel_number before building the merged RecordBatch.
-		// use a stable sort to ensure that time-ordering is not changed
-		slices.SortStableFunc(pendingDisk, func(a, b *DataRecord) int {
-			return cmp.Compare(a.channelNumber, b.channelNumber)
-		})
-		upub.writeData(pendingDisk)
-		pendingDisk = pendingDisk[:0]
+	zmqState := &zmqPublishState{
+		meta: zmqFrame0Meta{
+			ChannelGroups:     upub.ChanGroups,
+			SamplesPerPulse:   upub.NSamples,
+			Presamples:        upub.NPresamples,
+			TimebaseS:         upub.Frametime,
+			VoltsPerArb:       1e-5,
+			SubframeDivisions: upub.SubframeDiv,
+		},
 	}
 
 	for {
 		select {
 		case <-upub.abort:
-			flushZmq()
-			flushDisk()
-			upub.Stop()
+			upub.flushZmq(&pendingZmq, zmqState)
+			upub.flushDisk(&pendingDisk)
 			return
 		case <-zmqTicker.C:
-			flushZmq()
+			upub.flushZmq(&pendingZmq, zmqState)
 		case <-diskTicker.C:
-			flushDisk()
-
-		// Handle important state changes here, to prevent race conditions where state
-		// changes during a ZMQ or disk flush.
-		case message := <-upub.control:
-			switch v := message.(type) {
-			case startWritingMessage:
-				upub.FilenamePattern = v.filePattern
-				upub.NPresamples = v.npresamples
-				meta.Presamples = upub.NPresamples
-				// If the samples per record has changed, rebuild the ArrowWriter's builder
-				if upub.NSamples != v.nsamples {
-					upub.NSamples = v.nsamples
-					meta.SamplesPerPulse = upub.NSamples
-					upub.initArrowWriter()
-				}
-
-				upub.OpenFile()
-				upub.isWriting = true
-				upub.isPaused = false
-				meta.IsWriting = true
-				meta.OpenFile = &upub.LastFilename
-
-			case stopWritingMessage:
-				flushDisk()
-				upub.CloseFile()
-				upub.completeDirectory()
-				upub.isWriting = false
-				upub.isPaused = false
-				meta.IsWriting = false
-				meta.OpenFile = nil
-
-			case pauseWritingMessage:
-				upub.isPaused = v.pause
-			default:
-				// ignore other value types
-			}
-
+			upub.flushDisk(&pendingDisk)
+		case msg := <-upub.control:
+			upub.handleControlMessage(msg, &pendingDisk)
 		case records := <-upub.RecordsChan:
-			// records will be nil once after all channels have been checked. However, we can ignore that.
 			if records == nil {
 				continue
 			}
@@ -869,6 +792,81 @@ func (upub *UnifiedPublisher) PublishLoop() {
 				pendingDisk = append(pendingDisk, records...)
 			}
 		}
+	}
+}
+
+func (upub *UnifiedPublisher) flushZmq(pending *[]*DataRecord, st *zmqPublishState) {
+	if len(*pending) == 0 {
+		return
+	}
+
+	rec, ok := upub.buildRecordBatch(*pending)
+	*pending = (*pending)[:0]
+	if !ok {
+		return
+	}
+
+	if err := serializeSingleBatchIPCStream(&st.ipcBuf, upub.schema, rec); err != nil {
+		rec.Release()
+		ProblemLogger.Println("arrow ipc serialize error for zmq:", err)
+		return
+	}
+	rec.Release()
+
+	st.meta.IsWriting = upub.isWriting && !upub.isPaused
+	st.meta.OpenFile = upub.currentOpenFilename()
+	st.meta.SamplesPerPulse = upub.NSamples
+	st.meta.Presamples = upub.NPresamples
+	st.meta.TimebaseS = upub.Frametime
+	st.meta.SubframeDivisions = upub.SubframeDiv
+	st.meta.BatchSeq = st.batchSeq
+	st.batchSeq++
+
+	st.jsonBuf.Reset()
+	enc := json.NewEncoder(&st.jsonBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(st.meta); err != nil {
+		ProblemLogger.Println("zmq metadata json encode error:", err)
+		return
+	}
+	metaBytes := bytes.TrimSuffix(st.jsonBuf.Bytes(), []byte("\n"))
+
+	if err := upub.sendTwoFrameArrow(metaBytes, st.ipcBuf.Bytes()); err != nil {
+		ProblemLogger.Println("zmq send error publishing arrow batch:", err)
+	}
+}
+
+func (upub *UnifiedPublisher) flushDisk(pending *[]*DataRecord) {
+	if len(*pending) == 0 {
+		return
+	}
+	slices.SortStableFunc(*pending, func(a, b *DataRecord) int {
+		return cmp.Compare(a.channelNumber, b.channelNumber)
+	})
+	upub.writeData(*pending)
+	*pending = (*pending)[:0]
+}
+
+func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*DataRecord) {
+	switch v := msg.(type) {
+	case startWritingMessage:
+		upub.FilenamePattern = v.filePattern
+		upub.NSamples = v.nsamples
+		upub.NPresamples = v.npresamples
+		if err := upub.initArrowWriter(); err != nil {
+			ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+		}
+		upub.OpenFile()
+		upub.isWriting = true
+		upub.isPaused = false
+	case stopWritingMessage:
+		upub.flushDisk(pendingDisk)
+		upub.CloseFile()
+		upub.completeDirectory()
+		upub.isWriting = false
+		upub.isPaused = false
+	case pauseWritingMessage:
+		upub.isPaused = v.pause
 	}
 }
 
