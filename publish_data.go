@@ -3,6 +3,7 @@ package dastard
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -535,36 +536,87 @@ func (aw *ArrowWriter) OpenFile() error {
 	return err
 }
 
-func (aw *ArrowWriter) WriteRecords(records []*DataRecord) int {
-	if len(records) == 0 {
-		return 0
-	}
-	if aw.firstFrameTime.IsZero() {
-		aw.firstFrameTime = records[0].trigTime
+type zmqFrame0Meta struct {
+	IsWriting         bool           `json:"is_writing"`
+	OpenFile          *string        `json:"open_file"`
+	RunID             *int           `json:"run_id"`
+	BatchSeq          uint64         `json:"batch_seq"`
+	ChannelGroups     []channelGroup `json:"channel_groups"`
+	SamplesPerPulse   int            `json:"samples_per_pulse"`
+	Presamples        int            `json:"presamples"`
+	TimebaseS         float64        `json:"timebase_s"`
+	VoltsPerArb       float64        `json:"volts_per_arb"`
+	SubframeDivisions int            `json:"subframe_divisions"`
+}
+
+type channelGroup struct {
+	FirstChannel int `json:"first_channel"`
+	NumChannels  int `json:"num_channels"`
+}
+
+func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
+	if len(records) == 0 || aw.builder == nil {
+		return nil, false
 	}
 
 	// Field 0: The parent FixedSizeList builder
 	pulseListBldr := aw.builder.Field(0).(*array.FixedSizeListBuilder)
 	// Field 0's Child: The underlying Uint16 value builder
 	pulseValBldr := pulseListBldr.ValueBuilder().(*array.Uint16Builder)
-
-	// Fields 1 and 2: Standard scalar builders
+	// Fields 1, 2, 3: Standard scalar builders
 	tsBldr := aw.builder.Field(1).(*array.TimestampBuilder)
 	sfcBldr := aw.builder.Field(2).(*array.Uint64Builder)
-	cnumBldr := aw.builder.Field(3).(*array.Int32Builder)
+	cnumBldr := aw.builder.Field(3).(*array.Int16Builder)
 
 	for _, rec := range records {
-		pulseListBldr.Append(true) // i.e., this pulse won't be null
+		pulseListBldr.Append(true)
 		data := rawTypeToUint16(rec.data)
 		pulseValBldr.AppendValues(data, nil)
 		tsBldr.Append(arrow.Timestamp(rec.trigTime.UnixMicro()))
 		sfcBldr.Append(uint64(rec.trigFrame) * 64)
-		cnumBldr.Append(int32(rec.channelNumber))
+		cnumBldr.Append(int16(rec.channelNumber))
 	}
-	rec := aw.builder.NewRecordBatch()
+
+	return aw.builder.NewRecordBatch(), true
+}
+
+func serializeSingleBatchIPCStream(buf *bytes.Buffer, schema *arrow.Schema, rec arrow.RecordBatch) error {
+	buf.Reset()
+	w := ipc.NewWriter(buf, ipc.WithSchema(schema))
+	if err := w.Write(rec); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
+}
+
+func (aw *ArrowWriter) sendTwoFrameArrow(metaJSON, ipcBytes []byte) error {
+	if aw.socket == nil {
+		return nil
+	}
+	if _, err := aw.socket.SendBytes(metaJSON, zmq4.SNDMORE|zmq4.DONTWAIT); err != nil {
+		return err
+	}
+	_, err := aw.socket.SendBytes(ipcBytes, zmq4.DONTWAIT)
+	return err
+}
+
+func (aw *ArrowWriter) WriteRecords(records []*DataRecord) int {
+	if len(records) == 0 || aw.writer == nil {
+		return 0
+	}
+	if aw.firstFrameTime.IsZero() {
+		aw.firstFrameTime = records[0].trigTime
+	}
+
+	rec, ok := aw.buildRecordBatch(records)
+	if !ok {
+		return 0
+	}
 	defer rec.Release()
+
 	if err := aw.writer.Write(rec); err != nil {
-		fmt.Printf("Writing with error %v\n", err)
+		ProblemLogger.Printf("writing Arrow record batch with error: %v\n", err)
 		return 0
 	}
 
@@ -583,7 +635,10 @@ func (aw *ArrowWriter) CloseFile() {
 	}
 
 	// rename file, replacing final _WAL with _timeorder
-	newname := strings.ReplaceAll(aw.LastFilename, "_WAL", "_timeorder")
+	newname := aw.LastFilename
+	if idx := strings.LastIndex(aw.LastFilename, "_WAL"); idx != -1 {
+		newname = aw.LastFilename[:idx] + "_timeorder" + aw.LastFilename[idx+len("_WAL"):]
+	}
 	os.Rename(aw.LastFilename, newname)
 	aw.NextFileNumber++
 }
@@ -655,15 +710,60 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	// Make empty slices of reasonable (?) initial capacity to hold the *DataRecord values
 	pendingZmq := make([]*DataRecord, 0, 256)
 	pendingDisk := make([]*DataRecord, 0, 1024)
+
+	var ipcBuf bytes.Buffer
+	var jsonBuf bytes.Buffer
+	var batchSeq uint64
+	// TODO: fix these values, instead of assuming defaults
+	meta := zmqFrame0Meta{
+		IsWriting: false,
+		OpenFile:  nil,
+		RunID:     nil,
+		ChannelGroups: []channelGroup{
+			{FirstChannel: 0, NumChannels: 1},
+		},
+		SamplesPerPulse:   upub.NSamples,
+		Presamples:        0,
+		TimebaseS:         1e-6,
+		VoltsPerArb:       1e-5,
+		SubframeDivisions: 1,
+	}
 	flushZmq := func() {
 		if len(pendingZmq) == 0 {
 			return
 		}
-		// TODO:
-		// 1. Build one RecordBatch once from pendingZmq via aw.builder.
-		// 2. Serialize Schema + that single RecordBatch into a reusable []byte buffer (Frame 1).
-		// 3. Build Frame 0 JSON metadata and send 2-frame message non-blockingly over aw.socket.
-		pendingZmq = pendingZmq[:0]
+		defer func() {
+			pendingZmq = pendingZmq[:0]
+		}()
+
+		rec, ok := upub.buildRecordBatch(pendingZmq)
+		if !ok {
+			return
+		}
+		defer rec.Release()
+
+		if err := serializeSingleBatchIPCStream(&ipcBuf, upub.schema, rec); err != nil {
+			ProblemLogger.Println("arrow ipc serialize error for zmq:", err)
+			return
+		}
+
+		// Populate `meta` from your active run/channel state and `batchSeq`.
+		meta.BatchSeq = batchSeq
+		batchSeq++
+
+		jsonBuf.Reset()
+		enc := json.NewEncoder(&jsonBuf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(meta); err != nil {
+			ProblemLogger.Println("zmq metadata json encode error:", err)
+			return
+		}
+		// Trim trailing newline added by json.Encoder.Encode so Frame 0 is clean JSON bytes.
+		metaBytes := bytes.TrimSuffix(jsonBuf.Bytes(), []byte("\n"))
+
+		if err := upub.sendTwoFrameArrow(metaBytes, ipcBuf.Bytes()); err != nil {
+			ProblemLogger.Println("zmq send error publishing arrow batch:", err)
+		}
 	}
 
 	flushDisk := func() {
