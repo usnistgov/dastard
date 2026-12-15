@@ -1113,6 +1113,9 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		LevelLevel:    4000,
 	}
 
+	ds.unipub = NewUniPub(ds.Nchan(), ds.ChanGroups(), ds.subframeDivisions, ds.samplePeriod)
+	go ds.unipub.PublishLoop()
+
 	for channelIndex := range ds.processors {
 		dsp := NewDataStreamProcessor(channelIndex, ds.chanNumbers[channelIndex], ds.broker,
 			Npresamples, Nsamples, ds.sampleRate, ds.baselineMessages)
@@ -1133,8 +1136,6 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 	}
 	ds.lastread = time.Now()
 
-	ds.unipub = NewUniPub(ds.Nchan(), ds.ChanGroups(), ds.subframeDivisions, ds.samplePeriod)
-	go ds.unipub.PublishLoop()
 	return nil
 }
 

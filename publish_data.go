@@ -233,15 +233,15 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 		dp.PubSummariesChan <- records
 	}
 
-	// If writing is paused or there are no active file outputs, then we are done publishing.
-	if dp.WritingPaused {
-		return nil
-	}
-
-	// Send data to the all-channel unified publisher, if any, for Arrows file writing.
+	// Send data to the all-channel unified publisher, if any, for Arrows file writing AND ZMQ publishing.
 	if dp.UniPub != nil {
 		wrote = true
 		dp.UniPub.RecordsChan <- records
+	}
+
+	// If writing is paused or there are no active file outputs, then we are done publishing.
+	if dp.WritingPaused {
+		return nil
 	}
 
 	// LJH and OFF files are _not_ created until they are needed, so each type first checks if the file
