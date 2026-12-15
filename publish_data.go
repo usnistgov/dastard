@@ -2,9 +2,11 @@ package dastard
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -447,7 +449,11 @@ func startSocket(port int, converter func(*DataRecord) [][]byte) (chan []*DataRe
 	return pubchan, nil
 }
 
-const ARROWBUNCHTIME = time.Second * 1
+// Define how often pulses are published to ZMQ and to disk
+const ARROWZMQTICK = time.Millisecond * 250
+const ARROWFILETICK = time.Second * 1
+
+// Define how often an Arrow IPC file on disk is rotated (it has a max duration and a max size)
 const ARROWFILETIME = time.Minute * 10
 const ARROWMAXFILESIZE = 500_000_000
 
@@ -636,35 +642,59 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	defer upub.completeDirectory()
 	defer upub.CloseFile()
 
-	// Want to collect records for ARROWBUNCHTIME (1 second), then dump one bunch.
+	// Want to collect records for ARROWFILETICK (1 second), then dump one bunch to disk.
 	// This bunch time is a compromise: don't write to disk too frequently and keep bunches from
 	// being small and inefficient, but also don't put many minutes of data at risk of loss.
-	ticker := time.NewTicker(ARROWBUNCHTIME)
-	defer ticker.Stop()
+	diskTicker := time.NewTicker(ARROWFILETICK)
+	defer diskTicker.Stop()
 
-	// Make an empty slice of capacity 100 to hold the *DataRecord values
-	queuedRecords := make([]*DataRecord, 0, 100)
-	flush := func() {
-		if len(queuedRecords) == 0 {
+	// Want to publish records to ZMQ at a different (slightly higher) rate: once per ARROWZMQTICK
+	zmqTicker := time.NewTicker(ARROWZMQTICK)
+	defer zmqTicker.Stop()
+
+	// Make empty slices of reasonable (?) initial capacity to hold the *DataRecord values
+	pendingZmq := make([]*DataRecord, 0, 256)
+	pendingDisk := make([]*DataRecord, 0, 1024)
+	flushZmq := func() {
+		if len(pendingZmq) == 0 {
 			return
 		}
-		upub.publishData(queuedRecords)
-		queuedRecords = queuedRecords[:0]
+		// TODO:
+		// 1. Build one RecordBatch once from pendingZmq via aw.builder.
+		// 2. Serialize Schema + that single RecordBatch into a reusable []byte buffer (Frame 1).
+		// 3. Build Frame 0 JSON metadata and send 2-frame message non-blockingly over aw.socket.
+		pendingZmq = pendingZmq[:0]
+	}
+
+	flushDisk := func() {
+		if len(pendingDisk) == 0 {
+			return
+		}
+		// sort pendingDisk queue by channel_number before building the merged RecordBatch:
+		slices.SortStableFunc(pendingDisk, func(a, b *DataRecord) int {
+			return cmp.Compare(a.channelNumber, b.channelNumber)
+		})
+		upub.publishData(pendingDisk)
+		pendingDisk = pendingDisk[:0]
 	}
 
 	for {
 		select {
 		case <-upub.abort:
-			flush()
+			flushZmq()
+			flushDisk()
 			return
-		case <-ticker.C:
-			flush()
+		case <-zmqTicker.C:
+			flushZmq()
+		case <-diskTicker.C:
+			flushDisk()
 		case records := <-upub.RecordsChan:
 			// records will be nil once after all channels have been checked. However, we can ignore that.
 			if records == nil {
 				continue
 			}
-			queuedRecords = append(queuedRecords, records...)
+			pendingZmq = append(pendingZmq, records...)
+			pendingDisk = append(pendingDisk, records...)
 		}
 	}
 }
