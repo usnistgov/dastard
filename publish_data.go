@@ -696,11 +696,22 @@ func NewUniPub(nchan int, chanGroups []GroupIndex, subframediv int, timebase tim
 	upub.Frametime = timebase.Seconds()
 	upub.control = make(chan any, 64)
 
+	if err := upub.initArrowWriter(); err != nil {
+		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+	}
+
 	// By commenting out the upub.StartSocket(), we prevent writing all Arrows IPC packet data
 	// on port Ports.Arrows (=base+5). As of Oct 11, 2026, we think this feature is inefficient,
 	// confusing, and useless. Still, we'll leave the structure in place in case of future need.
 	// upub.StartSocket()
 	return upub
+}
+
+func (upub *UnifiedPublisher) Stop() {
+	upub.CloseFile()
+	upub.completeDirectory()
+	upub.isWriting = false
+	upub.isPaused = false
 }
 
 // LastChannelComplete signals to the publisher that there are no more channels to wait for,
@@ -716,7 +727,7 @@ func encodeFileNumber(n int) string {
 // PublishLoop is the UnifiedPublisher's long-running goroutine.
 // It collects records from all channels into a single slice of *DataRecord,
 // and publishes them together when a nil slice arrives (caused by the DataSource calling
-// mp.LastChannelComplete() to indicate all channels have been checked).
+// upub.LastChannelComplete() to indicate all channels have been checked).
 // When data writing is stopped, the abort channel will be closed, and this routine will exit.
 func (upub *UnifiedPublisher) PublishLoop() {
 	defer upub.releaseArrowBuilder()
@@ -738,16 +749,15 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	var ipcBuf bytes.Buffer
 	var jsonBuf bytes.Buffer
 	var batchSeq uint64
-	// TODO: fix these values, instead of assuming defaults
 	meta := zmqFrame0Meta{
 		IsWriting:         false,
 		OpenFile:          nil,
-		RunID:             nil,
+		RunID:             nil, // TODO: remove or learn from data
 		ChannelGroups:     upub.ChanGroups,
 		SamplesPerPulse:   upub.NSamples,
 		Presamples:        upub.NPresamples,
 		TimebaseS:         upub.Frametime,
-		VoltsPerArb:       1e-5,
+		VoltsPerArb:       1e-5, // TODO: remove or learn from data
 		SubframeDivisions: upub.SubframeDiv,
 	}
 	flushZmq := func() {
@@ -806,6 +816,7 @@ func (upub *UnifiedPublisher) PublishLoop() {
 		case <-upub.abort:
 			flushZmq()
 			flushDisk()
+			upub.Stop()
 			return
 		case <-zmqTicker.C:
 			flushZmq()
@@ -818,20 +829,30 @@ func (upub *UnifiedPublisher) PublishLoop() {
 			switch v := message.(type) {
 			case startWritingMessage:
 				upub.FilenamePattern = v.filePattern
-				upub.NSamples = v.nsamples
 				upub.NPresamples = v.npresamples
-				if err := upub.initArrowWriter(); err != nil {
-					ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+				meta.Presamples = upub.NPresamples
+				// If the samples per record has changed, rebuild the ArrowWriter's builder
+				if upub.NSamples != v.nsamples {
+					upub.NSamples = v.nsamples
+					meta.SamplesPerPulse = upub.NSamples
+					upub.initArrowWriter()
 				}
+
 				upub.OpenFile()
 				upub.isWriting = true
 				upub.isPaused = false
+				meta.IsWriting = true
+				meta.OpenFile = &upub.LastFilename
+
 			case stopWritingMessage:
 				flushDisk()
 				upub.CloseFile()
 				upub.completeDirectory()
 				upub.isWriting = false
 				upub.isPaused = false
+				meta.IsWriting = false
+				meta.OpenFile = nil
+
 			case pauseWritingMessage:
 				upub.isPaused = v.pause
 			default:

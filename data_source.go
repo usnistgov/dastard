@@ -603,13 +603,13 @@ func (ds *AnySource) HandleDataDrop(droppedFrames, firstFrameIndex int) error {
 	return nil
 }
 
-// HandleExternalTriggers writes external trigger to a file, creates that file if neccesary, and sends out messages
+// HandleExternalTriggers writes external trigger to a file, creates that file if necessary, and sends out messages
 // with the number of external triggers observed
 func (ds *AnySource) HandleExternalTriggers(externalTriggerRowcounts []int64) error {
 	if ds.writingState.externalTriggerFileBufferedWriter == nil &&
 		len(externalTriggerRowcounts) > 0 &&
 		ds.writingState.ExternalTriggerFilename != "" {
-		// setup external trigger file if neccesary
+		// setup external trigger file if necessary
 		var err error
 		ds.writingState.externalTriggerFile, err = os.Create(ds.writingState.ExternalTriggerFilename)
 		if err != nil {
@@ -708,7 +708,7 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 			dsp.DataPublisher.SetPause(false)
 		}
 		if ds.unipub != nil {
-			ds.unipub.SetPauseState(true)
+			ds.unipub.SetPauseState(false)
 		}
 		ds.writingState.Paused = false
 
@@ -1091,7 +1091,7 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 			if channelIndex < ds.nchan {
 				tsptrs[channelIndex] = &(fts[i].TriggerState)
 				tsptrs[channelIndex].EdgeMulti = false // fix for issue 271
-				// won't be neccesary if we get rid of the old EMT fields used for rpc compatability
+				// won't be necessary if we get rid of the old EMT fields used for rpc compatability
 				// basically EMTState is not saved, so it has threshold = 0
 				// so if we come back with EdgeMulti=true
 				// then we trigger on every sample, and it crashes
