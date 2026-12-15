@@ -861,7 +861,7 @@ func (ds *AnySource) writeControlStart(config *WriteControlConfig) error {
 
 	if config.WriteArrows {
 		if ds.unipub != nil {
-			ds.unipub.StartWriting(filenamePattern, NSamples, NPresamples)
+			ds.unipub.StartWriting(filenamePattern, NSamples, NPresamples, runnumber)
 		}
 		// Launch farmer as a separate process, as soon as this function ends
 		defer func() {

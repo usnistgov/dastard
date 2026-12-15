@@ -468,6 +468,7 @@ type ArrowWriter struct {
 	NextFileNumber  int
 	NSamples        int
 	NPresamples     int
+	runID           *int
 	firstFrameTime  time.Time
 	allowedRowsLeft int
 	isWriting       bool
@@ -516,10 +517,16 @@ type startWritingMessage struct {
 	filePattern string
 	nsamples    int
 	npresamples int
+	runID       int
 }
 
-func (aw *ArrowWriter) StartWriting(filePattern string, nsamples int, npresamples int) {
-	aw.control <- startWritingMessage{filePattern: filePattern, nsamples: nsamples, npresamples: npresamples}
+func (aw *ArrowWriter) StartWriting(filePattern string, nsamples int, npresamples int, runID int) {
+	aw.control <- startWritingMessage{
+		filePattern: filePattern,
+		nsamples:    nsamples,
+		npresamples: npresamples,
+		runID:       runID,
+	}
 }
 
 type stopWritingMessage struct{}
@@ -678,6 +685,10 @@ func (aw *ArrowWriter) CloseFile() {
 }
 
 func (aw *ArrowWriter) completeDirectory() {
+	// Avoid writing COMPLETE in test code, where there's no pattern.
+	if aw.FilenamePattern == "" {
+		return
+	}
 	// Idiomatic way to create a file without leaving it open is os.WriteFile()
 	dir := path.Dir(aw.FilenamePattern)
 	indicatorPath := path.Join(dir, "COMPLETE")
@@ -815,6 +826,7 @@ func (upub *UnifiedPublisher) flushZmq(pending *[]*DataRecord, st *zmqPublishSta
 
 	st.meta.IsWriting = upub.isWriting && !upub.isPaused
 	st.meta.OpenFile = upub.currentOpenFilename()
+	st.meta.RunID = upub.runID
 	st.meta.SamplesPerPulse = upub.NSamples
 	st.meta.Presamples = upub.NPresamples
 	st.meta.TimebaseS = upub.Frametime
@@ -850,6 +862,8 @@ func (upub *UnifiedPublisher) flushDisk(pending *[]*DataRecord) {
 func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*DataRecord) {
 	switch v := msg.(type) {
 	case startWritingMessage:
+		runID := v.runID
+		upub.runID = &runID
 		upub.FilenamePattern = v.filePattern
 		upub.NSamples = v.nsamples
 		upub.NPresamples = v.npresamples
@@ -865,6 +879,7 @@ func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*Data
 		upub.completeDirectory()
 		upub.isWriting = false
 		upub.isPaused = false
+		upub.runID = nil
 	case pauseWritingMessage:
 		upub.isPaused = v.pause
 	}
