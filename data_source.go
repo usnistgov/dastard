@@ -233,7 +233,15 @@ func (ds *AnySource) Stop() error {
 	}
 	ds.sourceState = Stopping
 
-	//
+	closeIfOpen(ds.abortSelf)
+	ds.sourceStateLock.Unlock()
+
+	ds.RunDoneWait()
+	ds.groupKeysSorted = make([]GroupIndex, 0)
+	if ds.writingState.Active { // if writing, Stop writing
+		wcc := WriteControlConfig{Request: "STOP"}
+		ds.WriteControl(&wcc)
+	}
 	for _, dsp := range ds.processors {
 		dsp.RemovePubRecords()
 		dsp.RemovePubSummaries()
@@ -243,15 +251,6 @@ func (ds *AnySource) Stop() error {
 	if ds.unipub != nil {
 		close(ds.unipub.abort)
 		ds.unipub = nil
-	}
-	closeIfOpen(ds.abortSelf)
-	ds.sourceStateLock.Unlock()
-
-	ds.RunDoneWait()
-	ds.groupKeysSorted = make([]GroupIndex, 0)
-	if ds.writingState.Active { // if writing, Stop writing
-		wcc := WriteControlConfig{Request: "STOP"}
-		ds.WriteControl(&wcc)
 	}
 	return nil
 }
