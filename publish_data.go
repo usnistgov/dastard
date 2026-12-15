@@ -477,7 +477,7 @@ func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
 		{Name: "pulse", Type: pulseType, Nullable: false},
 		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
 		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
-		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int32, Nullable: false},
+		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int16, Nullable: false},
 	}, nil)
 
 	alloc := memory.NewGoAllocator()
