@@ -595,11 +595,29 @@ type zmqFrame0Meta struct {
 	SubframeDivisions int          `json:"subframe_divisions"`
 }
 
+func (aw *ArrowWriter) ensureSampleLength(nsamples int) error {
+	if nsamples <= 0 {
+		return fmt.Errorf("nsamples must be positive, got %d", nsamples)
+	}
+	if aw.builder != nil && aw.schema != nil && aw.NSamples == nsamples {
+		return nil
+	}
+	aw.NSamples = nsamples
+	return aw.initArrowWriter()
+}
+
 func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
 	if len(records) == 0 || aw.builder == nil {
 		return nil, false
 	}
 
+	sampleLen := len(records[0].data)
+	presamples := records[0].presamples
+	if err := aw.ensureSampleLength(sampleLen); err != nil {
+		ProblemLogger.Println("cannot build Arrow record batch:", err)
+		return nil, false
+	}
+	aw.NPresamples = presamples
 	// Field 0: The parent FixedSizeList builder
 	pulseListBldr := aw.builder.Field(0).(*array.FixedSizeListBuilder)
 	// Field 0's Child: The underlying Uint16 value builder
@@ -610,6 +628,10 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 	cnumBldr := aw.builder.Field(3).(*array.Int16Builder)
 
 	for _, rec := range records {
+		if len(rec.data) != sampleLen {
+			ProblemLogger.Printf("skipping record with sample length %d != %d\n", len(rec.data), sampleLen)
+			continue
+		}
 		pulseListBldr.Append(true)
 		data := rawTypeToUint16(rec.data)
 		pulseValBldr.AppendValues(data, nil)
@@ -618,6 +640,9 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 		cnumBldr.Append(int16(rec.channelNumber))
 	}
 
+	if pulseListBldr.Len() == 0 {
+		return nil, false
+	}
 	return aw.builder.NewRecordBatch(), true
 }
 
