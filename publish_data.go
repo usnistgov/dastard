@@ -459,10 +459,15 @@ const ARROWFILETIME = time.Minute * 10
 const ARROWMAXFILESIZE = 500_000_000
 
 type ArrowWriter struct {
+	NChan           int
+	ChanGroups      []GroupIndex
+	Frametime       float64
+	SubframeDiv     int
 	FilenamePattern string
 	LastFilename    string
 	NextFileNumber  int
 	NSamples        int
+	NPresamples     int
 	firstFrameTime  time.Time
 	allowedRowsLeft int
 	isWriting       bool
@@ -472,14 +477,13 @@ type ArrowWriter struct {
 	builder         *array.RecordBuilder
 	writer          *ipc.Writer
 	socket          *zmq4.Socket
-	commands        chan any
+	control         chan any
 }
 
-func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
-	if nsamples <= 0 {
-		return fmt.Errorf("nsamples must be positive, got %d", nsamples)
+func (aw *ArrowWriter) initArrowWriter() error {
+	if aw.NSamples <= 0 {
+		return fmt.Errorf("nsamples must be positive, got %d", aw.NSamples)
 	}
-	aw.NSamples = nsamples
 
 	// Define the data schema. This `pulseType`` means an array[uint16] of fixed size aw.NSamples
 	// Even though some channels are actually [int16], we will unify the treatment here, and leave it
@@ -497,7 +501,6 @@ func (aw *ArrowWriter) initArrowWriter(nsamples int) error {
 		aw.builder.Release()
 	}
 	aw.builder = array.NewRecordBuilder(alloc, aw.schema)
-	aw.commands = make(chan any)
 	return nil
 }
 
@@ -506,21 +509,23 @@ type pauseWritingMessage struct {
 }
 
 func (aw *ArrowWriter) SetPauseState(paused bool) {
-	aw.commands <- pauseWritingMessage{pause: paused}
+	aw.control <- pauseWritingMessage{pause: paused}
 }
 
 type startWritingMessage struct {
 	filePattern string
+	nsamples    int
+	npresamples int
 }
 
-func (aw *ArrowWriter) StartWriting(filePattern string) {
-	aw.commands <- startWritingMessage{filePattern: filePattern}
+func (aw *ArrowWriter) StartWriting(filePattern string, nsamples int, npresamples int) {
+	aw.control <- startWritingMessage{filePattern: filePattern, nsamples: nsamples, npresamples: npresamples}
 }
 
 type stopWritingMessage struct{}
 
 func (aw *ArrowWriter) StopWriting() {
-	aw.commands <- stopWritingMessage{}
+	aw.control <- stopWritingMessage{}
 }
 
 // releaseArrowBuilder releases the Arrow RecordBuilder when this object is being freed.
@@ -563,21 +568,16 @@ func (aw *ArrowWriter) OpenFile() error {
 }
 
 type zmqFrame0Meta struct {
-	IsWriting         bool           `json:"is_writing"`
-	OpenFile          *string        `json:"open_file"`
-	RunID             *int           `json:"run_id"`
-	BatchSeq          uint64         `json:"batch_seq"`
-	ChannelGroups     []channelGroup `json:"channel_groups"`
-	SamplesPerPulse   int            `json:"samples_per_pulse"`
-	Presamples        int            `json:"presamples"`
-	TimebaseS         float64        `json:"timebase_s"`
-	VoltsPerArb       float64        `json:"volts_per_arb"`
-	SubframeDivisions int            `json:"subframe_divisions"`
-}
-
-type channelGroup struct {
-	FirstChannel int `json:"first_channel"`
-	NumChannels  int `json:"num_channels"`
+	IsWriting         bool         `json:"is_writing"`
+	OpenFile          *string      `json:"open_file"`
+	RunID             *int         `json:"run_id"`
+	BatchSeq          uint64       `json:"batch_seq"`
+	ChannelGroups     []GroupIndex `json:"channel_groups"`
+	SamplesPerPulse   int          `json:"samples_per_pulse"`
+	Presamples        int          `json:"presamples"`
+	TimebaseS         float64      `json:"timebase_s"`
+	VoltsPerArb       float64      `json:"volts_per_arb"`
+	SubframeDivisions int          `json:"subframe_divisions"`
 }
 
 func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
@@ -684,22 +684,23 @@ type UnifiedPublisher struct {
 	ArrowWriter
 }
 
-func NewUniPub(nchan int, pattern string, nsamples int) *UnifiedPublisher {
-	mp := &UnifiedPublisher{
+func NewUniPub(nchan int, chanGroups []GroupIndex, subframediv int, timebase time.Duration) *UnifiedPublisher {
+	upub := &UnifiedPublisher{
 		RecordsChan: make(chan []*DataRecord, 2*nchan),
 		abort:       make(chan struct{}),
 	}
-	mp.FilenamePattern = pattern
-	mp.NSamples = nsamples
-	if err := mp.initArrowWriter(nsamples); err != nil {
-		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
-	}
 
-	// By commenting out the mp.StartSocket(), we prevent writing all Arrows IPC packet data
+	upub.NChan = nchan
+	upub.ChanGroups = chanGroups
+	upub.SubframeDiv = subframediv
+	upub.Frametime = timebase.Seconds()
+	upub.control = make(chan any, 64)
+
+	// By commenting out the upub.StartSocket(), we prevent writing all Arrows IPC packet data
 	// on port Ports.Arrows (=base+5). As of Oct 11, 2026, we think this feature is inefficient,
 	// confusing, and useless. Still, we'll leave the structure in place in case of future need.
-	// mp.StartSocket()
-	return mp
+	// upub.StartSocket()
+	return upub
 }
 
 // LastChannelComplete signals to the publisher that there are no more channels to wait for,
@@ -739,17 +740,15 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	var batchSeq uint64
 	// TODO: fix these values, instead of assuming defaults
 	meta := zmqFrame0Meta{
-		IsWriting: false,
-		OpenFile:  nil,
-		RunID:     nil,
-		ChannelGroups: []channelGroup{
-			{FirstChannel: 0, NumChannels: 1},
-		},
+		IsWriting:         false,
+		OpenFile:          nil,
+		RunID:             nil,
+		ChannelGroups:     upub.ChanGroups,
 		SamplesPerPulse:   upub.NSamples,
-		Presamples:        0,
-		TimebaseS:         1e-6,
+		Presamples:        upub.NPresamples,
+		TimebaseS:         upub.Frametime,
 		VoltsPerArb:       1e-5,
-		SubframeDivisions: 1,
+		SubframeDivisions: upub.SubframeDiv,
 	}
 	flushZmq := func() {
 		if len(pendingZmq) == 0 {
@@ -815,9 +814,15 @@ func (upub *UnifiedPublisher) PublishLoop() {
 
 		// Handle important state changes here, to prevent race conditions where state
 		// changes during a ZMQ or disk flush.
-		case message := <-upub.commands:
+		case message := <-upub.control:
 			switch v := message.(type) {
 			case startWritingMessage:
+				upub.FilenamePattern = v.filePattern
+				upub.NSamples = v.nsamples
+				upub.NPresamples = v.npresamples
+				if err := upub.initArrowWriter(); err != nil {
+					ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+				}
 				upub.OpenFile()
 				upub.isWriting = true
 				upub.isPaused = false

@@ -861,7 +861,7 @@ func (ds *AnySource) writeControlStart(config *WriteControlConfig) error {
 
 	if config.WriteArrows {
 		if ds.unipub != nil {
-			ds.unipub.StartWriting(filenamePattern)
+			ds.unipub.StartWriting(filenamePattern, NSamples, NPresamples)
 		}
 		// Launch farmer as a separate process, as soon as this function ends
 		defer func() {
@@ -1113,12 +1113,6 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		LevelLevel:    4000,
 	}
 
-	ds.unipub = NewUniPub(ds.Nchan(), filenamePattern, NSamples)
-	go ds.unipub.PublishLoop()
-	for _, dsp := range ds.processors {
-		dsp.DataPublisher.UniPub = ds.unipub
-	}
-
 	for channelIndex := range ds.processors {
 		dsp := NewDataStreamProcessor(channelIndex, ds.chanNumbers[channelIndex], ds.broker,
 			Npresamples, Nsamples, ds.sampleRate, ds.baselineMessages)
@@ -1135,8 +1129,12 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		// Publish Records and Record Summaries over ZMQ. Not optional at this time.
 		dsp.SetPubRecords()
 		dsp.SetPubSummaries()
+		dsp.DataPublisher.UniPub = ds.unipub
 	}
 	ds.lastread = time.Now()
+
+	ds.unipub = NewUniPub(ds.Nchan(), ds.ChanGroups(), ds.subframeDivisions, ds.samplePeriod)
+	go ds.unipub.PublishLoop()
 	return nil
 }
 
