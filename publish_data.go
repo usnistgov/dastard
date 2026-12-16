@@ -482,7 +482,7 @@ type ArrowWriter struct {
 	control         chan any
 }
 
-func (aw *ArrowWriter) initArrowWriter() error {
+func (aw *ArrowWriter) initArrowBuilder() error {
 	if aw.NSamples <= 0 {
 		return fmt.Errorf("nsamples must be positive, got %d", aw.NSamples)
 	}
@@ -602,7 +602,7 @@ func (aw *ArrowWriter) ensureSampleLength(nsamples int) error {
 		return nil
 	}
 	aw.NSamples = nsamples
-	return aw.initArrowWriter()
+	return aw.initArrowBuilder()
 }
 
 func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
@@ -742,7 +742,7 @@ func NewUniPub(source string, nchan int, chanGroups []GroupIndex, subframediv in
 	upub.Frametime = timebase.Seconds()
 	upub.control = make(chan any, 64)
 
-	if err := upub.initArrowWriter(); err != nil {
+	if err := upub.initArrowBuilder(); err != nil {
 		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
 	}
 
@@ -898,7 +898,7 @@ func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*Data
 		upub.FilenamePattern = v.filePattern
 		upub.NSamples = v.nsamples
 		upub.NPresamples = v.npresamples
-		if err := upub.initArrowWriter(); err != nil {
+		if err := upub.initArrowBuilder(); err != nil {
 			ProblemLogger.Println("failed to initialize ArrowWriter:", err)
 		}
 		upub.OpenFile()
