@@ -1386,6 +1386,7 @@ type DataRecord struct {
 	sampPeriod    float32
 
 	// trigger type?
+	secondary bool
 
 	// Analyzed quantities
 	pretrigMean  float64

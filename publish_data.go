@@ -496,6 +496,7 @@ func (aw *ArrowWriter) initArrowWriter() error {
 		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
 		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
 		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int16, Nullable: false},
+		{Name: "is_secondary", Type: arrow.FixedWidthTypes.Boolean, Nullable: false},
 	}, nil)
 
 	alloc := memory.NewGoAllocator()
@@ -624,10 +625,11 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 	pulseListBldr := aw.builder.Field(0).(*array.FixedSizeListBuilder)
 	// Field 0's Child: The underlying Uint16 value builder
 	pulseValBldr := pulseListBldr.ValueBuilder().(*array.Uint16Builder)
-	// Fields 1, 2, 3: Standard scalar builders
+	// All other fields are standard scalar builders
 	tsBldr := aw.builder.Field(1).(*array.TimestampBuilder)
 	sfcBldr := aw.builder.Field(2).(*array.Uint64Builder)
 	cnumBldr := aw.builder.Field(3).(*array.Int16Builder)
+	secBldr := aw.builder.Field(4).(*array.BooleanBuilder)
 
 	for _, rec := range records {
 		if len(rec.data) != sampleLen {
@@ -640,6 +642,7 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 		tsBldr.Append(arrow.Timestamp(rec.trigTime.UnixMicro()))
 		sfcBldr.Append(uint64(rec.trigFrame) * 64)
 		cnumBldr.Append(int16(rec.channelNumber))
+		secBldr.Append(rec.secondary)
 	}
 
 	if pulseListBldr.Len() == 0 {

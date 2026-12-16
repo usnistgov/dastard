@@ -297,7 +297,9 @@ func (dsp *DataStreamProcessor) TriggerData() (records []*DataRecord) {
 func (dsp *DataStreamProcessor) TriggerDataSecondary(secondaryTrigList []FrameIndex) (secRecords []*DataRecord) {
 	stream := dsp.stream
 	for _, st := range secondaryTrigList {
-		secRecords = append(secRecords, dsp.triggerAt(int(st-stream.firstFrameIndex)))
+		record := dsp.triggerAt(int(st - stream.firstFrameIndex))
+		record.secondary = true
+		secRecords = append(secRecords, record)
 	}
 	return secRecords
 }
