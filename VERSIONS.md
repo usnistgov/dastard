@@ -1,8 +1,9 @@
 ## DASTARD Versions
 
-**0.4.0** August 18, 2026-
+**0.4.0** December 16, 2026
 * Add ability to write Arrows IPC stream files, combining all channels into a single pulse data file.
-  Files rotate every 10 minutes, or when they reach ~500 MB, whichever comes first.
+  Files rotate every 10 minutes, or when they pass 500 MB, whichever comes first.
+* Also develop ZMQ socket to publish the same Arrows IPC stream record batches (currently disabled).
 * Individual data records track whether they are secondary triggers (issue 406).
 * Add command `farmer`, the Fast Arrow Routing and Multichannel Event Reorganizer to sort data for archiving.
   It both sorts the all-channel files by channel number, then later replaces them with single-channel files.
