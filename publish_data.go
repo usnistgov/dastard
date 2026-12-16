@@ -816,6 +816,7 @@ func (upub *UnifiedPublisher) PublishLoop() {
 		case <-upub.abort:
 			upub.flushZmq(&pendingZmq, zmqState)
 			upub.flushDisk(&pendingDisk)
+			upub.Stop()
 			return
 		case <-zmqTicker.C:
 			upub.flushZmq(&pendingZmq, zmqState)
