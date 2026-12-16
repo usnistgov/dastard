@@ -455,8 +455,30 @@ const ARROWZMQTICK = time.Millisecond * 250
 const ARROWFILETICK = time.Second * 1
 
 // Define when an Arrow IPC file on disk is rotated (it has a max duration and a max size)
+// The max size is a soft limit--we rotate only *after* hitting that size, because that's easy.
 const ARROWFILETIME = time.Minute * 10
 const ARROWMAXFILESIZE = 500_000_000
+
+// countingFileWriter wraps an os.File to track the number of bytes actually written.
+type countingFileWriter struct {
+	file         *os.File
+	bytesWritten int64
+}
+
+func (cw *countingFileWriter) Write(p []byte) (int, error) {
+	n, err := cw.file.Write(p)
+	cw.bytesWritten += int64(n)
+	return n, err
+}
+
+func (cw *countingFileWriter) Close() error {
+	if cw.file == nil {
+		return nil
+	}
+	err := cw.file.Close()
+	cw.file = nil
+	return err
+}
 
 type ArrowWriter struct {
 	NChan           int
@@ -471,11 +493,10 @@ type ArrowWriter struct {
 	NPresamples     int
 	runID           *int
 	firstFrameTime  time.Time
-	allowedRowsLeft int
 	isWriting       bool
 	isPaused        bool
 	schema          *arrow.Schema
-	openFile        *os.File
+	openFile        *countingFileWriter
 	builder         *array.RecordBuilder
 	writer          *ipc.Writer
 	socket          *zmq4.Socket
@@ -562,13 +583,17 @@ func (aw *ArrowWriter) StartSocket() error {
 
 func (aw *ArrowWriter) OpenFile() error {
 	aw.firstFrameTime = time.Time{} // set to the zero-value time.
-	rawRowSizeEstimate := 20 + aw.NSamples*2
-	aw.allowedRowsLeft = ARROWMAXFILESIZE / rawRowSizeEstimate
 
 	aw.LastFilename = fmt.Sprintf(aw.FilenamePattern, encodeFileNumber(aw.NextFileNumber), "arrows_WAL")
 	fp, err := os.Create(aw.LastFilename)
-	aw.openFile = fp
-	aw.writer = ipc.NewWriter(fp, ipc.WithSchema(aw.schema))
+	if err != nil {
+		aw.openFile = nil
+		aw.writer = nil
+		return err
+	}
+	cw := &countingFileWriter{file: fp}
+	aw.openFile = cw
+	aw.writer = ipc.NewWriter(cw, ipc.WithSchema(aw.schema))
 	return err
 }
 
@@ -686,8 +711,6 @@ func (aw *ArrowWriter) WriteRecords(records []*DataRecord) int {
 		ProblemLogger.Printf("writing Arrow record batch with error: %v\n", err)
 		return 0
 	}
-
-	aw.allowedRowsLeft -= len(records)
 	return len(records)
 }
 
@@ -917,13 +940,15 @@ func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*Data
 }
 
 // Publish the slice of data collected from all channels.
-// Write them to a single Apache Arrow file.
+// Write them to a single Apache Arrow file, first checking whether it's time to rotate file numbers.
 func (upub *UnifiedPublisher) writeData(records []*DataRecord) {
 
 	// Rotate to the next file whenever:
-	// a) The file would exceed the max allowed size (estimated by counting records), or
+	// a) The file exceeds the max allowed size, or
 	// b) The next record to be written occurs too long after the first one in the file.
-	if upub.allowedRowsLeft < len(records) || (!upub.firstFrameTime.IsZero() && records[0].trigTime.Sub(upub.firstFrameTime) > ARROWFILETIME) {
+	rotateSize := upub.openFile != nil && upub.openFile.bytesWritten >= ARROWMAXFILESIZE
+	rotateTime := (!upub.firstFrameTime.IsZero() && records[0].trigTime.Sub(upub.firstFrameTime) > ARROWFILETIME)
+	if rotateSize || rotateTime {
 		upub.RotateFile()
 	}
 	upub.WriteRecords(records)
