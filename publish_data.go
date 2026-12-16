@@ -463,6 +463,7 @@ type ArrowWriter struct {
 	ChanGroups      []GroupIndex
 	Frametime       float64
 	SubframeDiv     int
+	SourceName      string
 	FilenamePattern string
 	LastFilename    string
 	NextFileNumber  int
@@ -583,6 +584,7 @@ func (aw *ArrowWriter) currentOpenFilename() *string {
 }
 
 type zmqFrame0Meta struct {
+	SourceName        string       `json:"source_name"`
 	IsWriting         bool         `json:"is_writing"`
 	OpenFile          *string      `json:"open_file"`
 	RunID             *int         `json:"run_id"`
@@ -728,12 +730,13 @@ type UnifiedPublisher struct {
 	ArrowWriter
 }
 
-func NewUniPub(nchan int, chanGroups []GroupIndex, subframediv int, timebase time.Duration) *UnifiedPublisher {
+func NewUniPub(source string, nchan int, chanGroups []GroupIndex, subframediv int, timebase time.Duration) *UnifiedPublisher {
 	upub := &UnifiedPublisher{
 		RecordsChan: make(chan []*DataRecord, 2*nchan),
 		abort:       make(chan struct{}),
 	}
 
+	upub.SourceName = source
 	upub.NChan = nchan
 	upub.ChanGroups = chanGroups
 	upub.SubframeDiv = subframediv
@@ -798,6 +801,7 @@ func (upub *UnifiedPublisher) PublishLoop() {
 	pendingDisk := make([]*DataRecord, 0, 1024)
 	zmqState := &zmqPublishState{
 		meta: zmqFrame0Meta{
+			SourceName:        upub.SourceName,
 			ChannelGroups:     upub.ChanGroups,
 			SamplesPerPulse:   upub.NSamples,
 			Presamples:        upub.NPresamples,

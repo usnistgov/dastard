@@ -1113,7 +1113,7 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		LevelLevel:    4000,
 	}
 
-	ds.unipub = NewUniPub(ds.Nchan(), ds.ChanGroups(), ds.subframeDivisions, ds.samplePeriod)
+	ds.unipub = NewUniPub(ds.name, ds.Nchan(), ds.ChanGroups(), ds.subframeDivisions, ds.samplePeriod)
 	go ds.unipub.PublishLoop()
 
 	for channelIndex := range ds.processors {
