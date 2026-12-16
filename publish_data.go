@@ -454,7 +454,7 @@ func startSocket(port int, converter func(*DataRecord) [][]byte) (chan []*DataRe
 const ARROWZMQTICK = time.Millisecond * 250
 const ARROWFILETICK = time.Second * 1
 
-// Define how often an Arrow IPC file on disk is rotated (it has a max duration and a max size)
+// Define when an Arrow IPC file on disk is rotated (it has a max duration and a max size)
 const ARROWFILETIME = time.Minute * 10
 const ARROWMAXFILESIZE = 500_000_000
 
@@ -546,10 +546,6 @@ func (aw *ArrowWriter) releaseArrowBuilder() {
 }
 
 func (aw *ArrowWriter) StartSocket() error {
-	// Not totally sure how to choose this, but it should probably be
-	// at least as large as number of channels.
-	const publishChannelDepth = 500
-
 	//  Socket to talk to clients
 	hostname := fmt.Sprintf("tcp://*:%d", Ports.Arrow)
 	pubSocket, err := zmq4.NewSocket(zmq4.PUB)
@@ -885,6 +881,8 @@ func (upub *UnifiedPublisher) flushDisk(pending *[]*DataRecord) {
 	if len(*pending) == 0 {
 		return
 	}
+	// Sort by channel number for more efficient analysis steps later
+	// (use a stable sort--no changing the pre-existing time order for same-channel rows)
 	slices.SortStableFunc(*pending, func(a, b *DataRecord) int {
 		return cmp.Compare(a.channelNumber, b.channelNumber)
 	})
