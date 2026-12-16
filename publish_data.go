@@ -2,9 +2,19 @@ package dastard
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/ipc"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/usnistgov/dastard/internal/getbytes"
 	"github.com/usnistgov/dastard/internal/ljh"
 	"github.com/usnistgov/dastard/internal/off"
@@ -13,14 +23,15 @@ import (
 	"github.com/pebbe/zmq4"
 )
 
-// DataPublisher contains many optional methods for publishing data; any methods that are non-nil
-// will be used in each call to PublishData.
+// DataPublisher contains many optional methods for publishing data; any Writers that are non-nil
+// will be used in each call to PublishData. One instance of this object exists for each data channel.
 type DataPublisher struct {
 	PubRecordsChan   chan []*DataRecord
 	PubSummariesChan chan []*DataRecord
 	LJH22            *ljh.Writer
 	LJH3             *ljh.Writer3
 	OFF              *off.Writer
+	UniPub           *UnifiedPublisher
 	WritingPaused    bool
 	numberWritten    int // integrates up the total number written; reset any time writing starts or stops
 }
@@ -211,6 +222,9 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 		return nil
 	}
 
+	// Track whether the records have been written to disk by any publisher
+	wrote := false
+
 	// Publish the records to the ZMQ ports for full records and/or record summaries.
 	if dp.HasPubRecords() {
 		dp.PubRecordsChan <- records
@@ -219,16 +233,18 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 		dp.PubSummariesChan <- records
 	}
 
+	// Send data to the all-channel unified publisher, if any, for Arrows file writing AND ZMQ publishing.
+	if dp.UniPub != nil {
+		wrote = true
+		dp.UniPub.RecordsChan <- records
+	}
+
 	// If writing is paused or there are no active file outputs, then we are done publishing.
 	if dp.WritingPaused {
 		return nil
 	}
-	if !(dp.HasLJH22() || dp.HasLJH3() || dp.HasOFF()) {
-		return nil
-	}
 
-	// If we get here, there is one or more output active.
-	// The LJH and OFF files are _not_ created until they are needed, so each type first checks if the file
+	// LJH and OFF files are _not_ created until they are needed, so each type first checks if the file
 	// is already opened and has a header written.
 	if dp.HasLJH22() {
 		if !dp.LJH22.HeaderWritten {
@@ -243,6 +259,7 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 			nano := record.trigTime.UnixNano()
 			dp.LJH22.WriteRecord(int64(record.trigFrame), int64(nano)/1000, rawTypeToUint16(record.data))
 		}
+		wrote = true
 	}
 	if dp.HasLJH3() {
 		if !dp.LJH3.HeaderWritten {
@@ -256,6 +273,7 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 			nano := record.trigTime.UnixNano()
 			dp.LJH3.WriteRecord(int32(record.presamples+1), int64(record.trigFrame), int64(nano)/1000, rawTypeToUint16(record.data))
 		}
+		wrote = true
 	}
 	if dp.HasOFF() {
 		if !dp.OFF.HeaderWritten() {
@@ -276,8 +294,13 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 				return err
 			}
 		}
+		wrote = true
 	}
-	dp.numberWritten += len(records)
+
+	// By using the wrote boolean, we avoid double-counting number of records written.
+	if wrote {
+		dp.numberWritten += len(records)
+	}
 	return nil
 }
 
@@ -301,7 +324,7 @@ func messageSummaries(rec *DataRecord) [][]byte {
 	const headerVersion = uint16(0)
 
 	header := new(bytes.Buffer)
-	header.Write(getbytes.FromUint16(uint16(rec.channelIndex)))
+	header.Write(getbytes.FromUint16(uint16(rec.channelNumber)))
 	header.Write(getbytes.FromUint16(headerVersion))
 	header.Write(getbytes.FromUint32(uint32(rec.presamples)))
 	header.Write(getbytes.FromUint32(uint32(len(rec.data))))
@@ -341,7 +364,7 @@ func messageRecords(rec *DataRecord) [][]byte {
 		dataType = uint8(2)
 	}
 	header := new(bytes.Buffer)
-	header.Write(getbytes.FromUint16(uint16(rec.channelIndex)))
+	header.Write(getbytes.FromUint16(uint16(rec.channelNumber)))
 	header.Write(getbytes.FromUint8(headerVersion))
 	header.Write(getbytes.FromUint8(dataType))
 	header.Write(getbytes.FromUint32(uint32(rec.presamples)))
@@ -425,4 +448,513 @@ func startSocket(port int, converter func(*DataRecord) [][]byte) (chan []*DataRe
 		}
 	}()
 	return pubchan, nil
+}
+
+// Define how often pulses are published to ZMQ and to disk
+const ARROWZMQTICK = time.Millisecond * 250
+const ARROWFILETICK = time.Second * 1
+
+// Define when an Arrow IPC file on disk is rotated (it has a max duration and a max size)
+// The max size is a soft limit--we rotate only *after* hitting that size, because that's easy.
+const ARROWFILETIME = time.Minute * 10
+const ARROWMAXFILESIZE = 500_000_000
+
+// countingFileWriter wraps an os.File to track the number of bytes actually written.
+type countingFileWriter struct {
+	file         *os.File
+	bytesWritten int64
+}
+
+func (cw *countingFileWriter) Write(p []byte) (int, error) {
+	n, err := cw.file.Write(p)
+	cw.bytesWritten += int64(n)
+	return n, err
+}
+
+func (cw *countingFileWriter) Close() error {
+	if cw.file == nil {
+		return nil
+	}
+	err := cw.file.Close()
+	cw.file = nil
+	return err
+}
+
+type ArrowWriter struct {
+	NChan           int
+	ChanGroups      []GroupIndex
+	Frametime       float64
+	SubframeDiv     int
+	SourceName      string
+	FilenamePattern string
+	LastFilename    string
+	NextFileNumber  int
+	NSamples        int
+	NPresamples     int
+	runID           *int
+	firstFrameTime  time.Time
+	isWriting       bool
+	isPaused        bool
+	schema          *arrow.Schema
+	openFile        *countingFileWriter
+	builder         *array.RecordBuilder
+	writer          *ipc.Writer
+	socket          *zmq4.Socket
+	control         chan any
+}
+
+func (aw *ArrowWriter) initArrowBuilder() error {
+	if aw.NSamples <= 0 {
+		return fmt.Errorf("nsamples must be positive, got %d", aw.NSamples)
+	}
+
+	// Define the data schema. This `pulseType`` means an array[uint16] of fixed size aw.NSamples
+	// Even though some channels are actually [int16], we will unify the treatment here, and leave it
+	// to consumers to re-cast as [int16] when necessary.
+	pulseType := arrow.FixedSizeListOf(int32(aw.NSamples), arrow.PrimitiveTypes.Uint16)
+	aw.schema = arrow.NewSchema([]arrow.Field{
+		{Name: "pulse", Type: pulseType, Nullable: false},
+		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
+		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
+		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int16, Nullable: false},
+		{Name: "is_secondary", Type: arrow.FixedWidthTypes.Boolean, Nullable: false},
+	}, nil)
+
+	alloc := memory.NewGoAllocator()
+	if aw.builder != nil {
+		aw.builder.Release()
+	}
+	aw.builder = array.NewRecordBuilder(alloc, aw.schema)
+	return nil
+}
+
+type pauseWritingMessage struct {
+	pause bool
+}
+
+func (aw *ArrowWriter) SetPauseState(paused bool) {
+	aw.control <- pauseWritingMessage{pause: paused}
+}
+
+type startWritingMessage struct {
+	filePattern string
+	nsamples    int
+	npresamples int
+	runID       int
+}
+
+func (aw *ArrowWriter) StartWriting(filePattern string, nsamples int, npresamples int, runID int) {
+	aw.control <- startWritingMessage{
+		filePattern: filePattern,
+		nsamples:    nsamples,
+		npresamples: npresamples,
+		runID:       runID,
+	}
+}
+
+type stopWritingMessage struct{}
+
+func (aw *ArrowWriter) StopWriting() {
+	aw.control <- stopWritingMessage{}
+}
+
+// releaseArrowBuilder releases the Arrow RecordBuilder when this object is being freed.
+func (aw *ArrowWriter) releaseArrowBuilder() {
+	if aw.builder != nil {
+		aw.builder.Release()
+		aw.builder = nil
+	}
+}
+
+func (aw *ArrowWriter) StartSocket() error {
+	//  Socket to talk to clients
+	hostname := fmt.Sprintf("tcp://*:%d", Ports.Arrow)
+	pubSocket, err := zmq4.NewSocket(zmq4.PUB)
+	if err != nil {
+		return err
+	}
+	pubSocket.SetSndhwm(100)
+	if err = pubSocket.Bind(hostname); err != nil {
+		return err
+	}
+	aw.socket = pubSocket
+	return nil
+}
+
+func (aw *ArrowWriter) OpenFile() error {
+	aw.firstFrameTime = time.Time{} // set to the zero-value time.
+
+	aw.LastFilename = fmt.Sprintf(aw.FilenamePattern, encodeFileNumber(aw.NextFileNumber), "arrows_WAL")
+	fp, err := os.Create(aw.LastFilename)
+	if err != nil {
+		aw.openFile = nil
+		aw.writer = nil
+		return err
+	}
+	cw := &countingFileWriter{file: fp}
+	aw.openFile = cw
+	aw.writer = ipc.NewWriter(cw, ipc.WithSchema(aw.schema))
+	return err
+}
+
+func (aw *ArrowWriter) currentOpenFilename() *string {
+	if !aw.isWriting || aw.isPaused || aw.openFile == nil || aw.LastFilename == "" {
+		return nil
+	}
+	base := path.Base(aw.LastFilename)
+	return &base
+}
+
+type zmqFrame0Meta struct {
+	SourceName        string       `json:"source_name"`
+	IsWriting         bool         `json:"is_writing"`
+	OpenFile          *string      `json:"open_file"`
+	RunID             *int         `json:"run_id"`
+	BatchSeq          uint64       `json:"batch_seq"`
+	ChannelGroups     []GroupIndex `json:"channel_groups"`
+	SamplesPerPulse   int          `json:"samples_per_pulse"`
+	Presamples        int          `json:"presamples"`
+	TimebaseS         float64      `json:"timebase_s"`
+	VoltsPerArb       float64      `json:"volts_per_arb"`
+	SubframeDivisions int          `json:"subframe_divisions"`
+}
+
+func (aw *ArrowWriter) ensureSampleLength(nsamples int) error {
+	if nsamples <= 0 {
+		return fmt.Errorf("nsamples must be positive, got %d", nsamples)
+	}
+	if aw.builder != nil && aw.schema != nil && aw.NSamples == nsamples {
+		return nil
+	}
+	aw.NSamples = nsamples
+	return aw.initArrowBuilder()
+}
+
+func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
+	if len(records) == 0 || aw.builder == nil {
+		return nil, false
+	}
+
+	sampleLen := len(records[0].data)
+	presamples := records[0].presamples
+	if err := aw.ensureSampleLength(sampleLen); err != nil {
+		ProblemLogger.Println("cannot build Arrow record batch:", err)
+		return nil, false
+	}
+	aw.NPresamples = presamples
+	// Field 0: The parent FixedSizeList builder
+	pulseListBldr := aw.builder.Field(0).(*array.FixedSizeListBuilder)
+	// Field 0's Child: The underlying Uint16 value builder
+	pulseValBldr := pulseListBldr.ValueBuilder().(*array.Uint16Builder)
+	// All other fields are standard scalar builders
+	tsBldr := aw.builder.Field(1).(*array.TimestampBuilder)
+	sfcBldr := aw.builder.Field(2).(*array.Uint64Builder)
+	cnumBldr := aw.builder.Field(3).(*array.Int16Builder)
+	secBldr := aw.builder.Field(4).(*array.BooleanBuilder)
+
+	for _, rec := range records {
+		if len(rec.data) != sampleLen {
+			ProblemLogger.Printf("skipping record with sample length %d != %d\n", len(rec.data), sampleLen)
+			continue
+		}
+		pulseListBldr.Append(true)
+		data := rawTypeToUint16(rec.data)
+		pulseValBldr.AppendValues(data, nil)
+		tsBldr.Append(arrow.Timestamp(rec.trigTime.UnixMicro()))
+		sfcBldr.Append(uint64(rec.trigFrame) * 64)
+		cnumBldr.Append(int16(rec.channelNumber))
+		secBldr.Append(rec.secondary)
+	}
+
+	if pulseListBldr.Len() == 0 {
+		return nil, false
+	}
+	return aw.builder.NewRecordBatch(), true
+}
+
+func serializeSingleBatchIPCStream(buf *bytes.Buffer, schema *arrow.Schema, rec arrow.RecordBatch) error {
+	buf.Reset()
+	w := ipc.NewWriter(buf, ipc.WithSchema(schema))
+	if err := w.Write(rec); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
+}
+
+func (aw *ArrowWriter) sendTwoFrameArrow(metaJSON, ipcBytes []byte) error {
+	if aw.socket == nil {
+		return nil
+	}
+	if _, err := aw.socket.SendBytes(metaJSON, zmq4.SNDMORE|zmq4.DONTWAIT); err != nil {
+		return err
+	}
+	_, err := aw.socket.SendBytes(ipcBytes, zmq4.DONTWAIT)
+	return err
+}
+
+func (aw *ArrowWriter) WriteRecords(records []*DataRecord) int {
+	if len(records) == 0 || aw.writer == nil {
+		return 0
+	}
+	if aw.firstFrameTime.IsZero() {
+		aw.firstFrameTime = records[0].trigTime
+	}
+
+	rec, ok := aw.buildRecordBatch(records)
+	if !ok {
+		return 0
+	}
+	defer rec.Release()
+
+	if err := aw.writer.Write(rec); err != nil {
+		ProblemLogger.Printf("writing Arrow record batch with error: %v\n", err)
+		return 0
+	}
+	return len(records)
+}
+
+func (aw *ArrowWriter) CloseFile() {
+	if aw.writer != nil {
+		aw.writer.Close()
+		aw.writer = nil
+	}
+	if aw.openFile != nil {
+		aw.openFile.Close()
+		aw.openFile = nil
+	}
+
+	// rename file, replacing final _WAL with _timeorder
+	newname := aw.LastFilename
+	if idx := strings.LastIndex(aw.LastFilename, "_WAL"); idx != -1 {
+		newname = aw.LastFilename[:idx] + "_timeorder" + aw.LastFilename[idx+len("_WAL"):]
+	}
+	os.Rename(aw.LastFilename, newname)
+	aw.NextFileNumber++
+}
+
+func (aw *ArrowWriter) completeDirectory() {
+	// Avoid writing COMPLETE in test code, where there's no pattern.
+	if aw.FilenamePattern == "" {
+		return
+	}
+	// Idiomatic way to create a file without leaving it open is os.WriteFile()
+	dir := path.Dir(aw.FilenamePattern)
+	indicatorPath := path.Join(dir, "COMPLETE")
+	os.WriteFile(indicatorPath, []byte{}, 0666)
+}
+
+// UnifiedPublisher represents the object that collects pulse records from all channels to
+// publish them in ways that merge all channels, such as a database or an all-channel Arrow file.
+type UnifiedPublisher struct {
+	RecordsChan chan []*DataRecord
+	abort       chan struct{}
+	ArrowWriter
+}
+
+func NewUniPub(source string, nchan int, chanGroups []GroupIndex, subframediv int, timebase time.Duration) *UnifiedPublisher {
+	upub := &UnifiedPublisher{
+		RecordsChan: make(chan []*DataRecord, 2*nchan),
+		abort:       make(chan struct{}),
+	}
+
+	upub.SourceName = source
+	upub.NChan = nchan
+	upub.ChanGroups = chanGroups
+	upub.SubframeDiv = subframediv
+	upub.Frametime = timebase.Seconds()
+	upub.control = make(chan any, 64)
+
+	if err := upub.initArrowBuilder(); err != nil {
+		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+	}
+
+	// By commenting out the upub.StartSocket(), we prevent writing all Arrows IPC packet data
+	// on port Ports.Arrows (=base+5). As of Oct 11, 2026, we think this feature is inefficient,
+	// confusing, and useless. Still, we'll leave the structure in place in case of future need.
+	// upub.StartSocket()
+	return upub
+}
+
+func (upub *UnifiedPublisher) Stop() {
+	upub.CloseFile()
+	upub.completeDirectory()
+	upub.isWriting = false
+	upub.isPaused = false
+}
+
+// LastChannelComplete signals to the publisher that there are no more channels to wait for,
+// and it's time to publish the collected data.
+func (upub *UnifiedPublisher) LastChannelComplete() {
+	upub.RecordsChan <- nil
+}
+
+func encodeFileNumber(n int) string {
+	return fmt.Sprintf("all_pulses_%3.3d", n)
+}
+
+type zmqPublishState struct {
+	ipcBuf   bytes.Buffer
+	jsonBuf  bytes.Buffer
+	batchSeq uint64
+	meta     zmqFrame0Meta
+}
+
+// PublishLoop is the UnifiedPublisher's long-running goroutine.
+// It collects records from all channels into a single slice of *DataRecord,
+// and publishes them together when a nil slice arrives (caused by the DataSource calling
+// upub.LastChannelComplete() to indicate all channels have been checked).
+// When data writing is stopped, the abort channel will be closed, and this routine will exit.
+func (upub *UnifiedPublisher) PublishLoop() {
+	defer upub.releaseArrowBuilder()
+
+	// Want to collect records for ARROWFILETICK (1 second), then dump one bunch to disk.
+	// This bunch time is a compromise: don't write to disk too frequently and keep bunches from
+	// being small and inefficient, but also don't put many minutes of data at risk of loss.
+	diskTicker := time.NewTicker(ARROWFILETICK)
+	defer diskTicker.Stop()
+
+	// Want to publish records to ZMQ at a different (slightly higher) rate: once per ARROWZMQTICK
+	zmqTicker := time.NewTicker(ARROWZMQTICK)
+	defer zmqTicker.Stop()
+
+	// Make empty slices of reasonable (?) initial capacity to hold the *DataRecord values
+	pendingZmq := make([]*DataRecord, 0, 256)
+	pendingDisk := make([]*DataRecord, 0, 1024)
+	zmqState := &zmqPublishState{
+		meta: zmqFrame0Meta{
+			SourceName:        upub.SourceName,
+			ChannelGroups:     upub.ChanGroups,
+			SamplesPerPulse:   upub.NSamples,
+			Presamples:        upub.NPresamples,
+			TimebaseS:         upub.Frametime,
+			VoltsPerArb:       1e-5,
+			SubframeDivisions: upub.SubframeDiv,
+		},
+	}
+
+	for {
+		select {
+		case <-upub.abort:
+			upub.flushZmq(&pendingZmq, zmqState)
+			upub.flushDisk(&pendingDisk)
+			upub.Stop()
+			return
+		case <-zmqTicker.C:
+			upub.flushZmq(&pendingZmq, zmqState)
+		case <-diskTicker.C:
+			upub.flushDisk(&pendingDisk)
+		case msg := <-upub.control:
+			upub.handleControlMessage(msg, &pendingDisk)
+		case records := <-upub.RecordsChan:
+			if records == nil {
+				continue
+			}
+			pendingZmq = append(pendingZmq, records...)
+			if upub.isWriting && !upub.isPaused {
+				pendingDisk = append(pendingDisk, records...)
+			}
+		}
+	}
+}
+
+func (upub *UnifiedPublisher) flushZmq(pending *[]*DataRecord, st *zmqPublishState) {
+	if len(*pending) == 0 {
+		return
+	}
+
+	rec, ok := upub.buildRecordBatch(*pending)
+	*pending = (*pending)[:0]
+	if !ok {
+		return
+	}
+
+	if err := serializeSingleBatchIPCStream(&st.ipcBuf, upub.schema, rec); err != nil {
+		rec.Release()
+		ProblemLogger.Println("arrow ipc serialize error for zmq:", err)
+		return
+	}
+	rec.Release()
+
+	st.meta.IsWriting = upub.isWriting && !upub.isPaused
+	st.meta.OpenFile = upub.currentOpenFilename()
+	st.meta.RunID = upub.runID
+	st.meta.SamplesPerPulse = upub.NSamples
+	st.meta.Presamples = upub.NPresamples
+	st.meta.TimebaseS = upub.Frametime
+	st.meta.SubframeDivisions = upub.SubframeDiv
+	st.meta.BatchSeq = st.batchSeq
+	st.batchSeq++
+
+	st.jsonBuf.Reset()
+	enc := json.NewEncoder(&st.jsonBuf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(st.meta); err != nil {
+		ProblemLogger.Println("zmq metadata json encode error:", err)
+		return
+	}
+	metaBytes := bytes.TrimSuffix(st.jsonBuf.Bytes(), []byte("\n"))
+
+	if err := upub.sendTwoFrameArrow(metaBytes, st.ipcBuf.Bytes()); err != nil {
+		ProblemLogger.Println("zmq send error publishing arrow batch:", err)
+	}
+}
+
+func (upub *UnifiedPublisher) flushDisk(pending *[]*DataRecord) {
+	if len(*pending) == 0 {
+		return
+	}
+	// Sort by channel number for more efficient analysis steps later
+	// (use a stable sort--no changing the pre-existing time order for same-channel rows)
+	slices.SortStableFunc(*pending, func(a, b *DataRecord) int {
+		return cmp.Compare(a.channelNumber, b.channelNumber)
+	})
+	upub.writeData(*pending)
+	*pending = (*pending)[:0]
+}
+
+func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*DataRecord) {
+	switch v := msg.(type) {
+	case startWritingMessage:
+		runID := v.runID
+		upub.runID = &runID
+		upub.FilenamePattern = v.filePattern
+		upub.NSamples = v.nsamples
+		upub.NPresamples = v.npresamples
+		if err := upub.initArrowBuilder(); err != nil {
+			ProblemLogger.Println("failed to initialize ArrowWriter:", err)
+		}
+		upub.OpenFile()
+		upub.isWriting = true
+		upub.isPaused = false
+	case stopWritingMessage:
+		upub.flushDisk(pendingDisk)
+		upub.CloseFile()
+		upub.completeDirectory()
+		upub.isWriting = false
+		upub.isPaused = false
+		upub.runID = nil
+	case pauseWritingMessage:
+		upub.isPaused = v.pause
+	}
+}
+
+// Publish the slice of data collected from all channels.
+// Write them to a single Apache Arrow file, first checking whether it's time to rotate file numbers.
+func (upub *UnifiedPublisher) writeData(records []*DataRecord) {
+
+	// Rotate to the next file whenever:
+	// a) The file exceeds the max allowed size, or
+	// b) The next record to be written occurs too long after the first one in the file.
+	rotateSize := upub.openFile != nil && upub.openFile.bytesWritten >= ARROWMAXFILESIZE
+	rotateTime := (!upub.firstFrameTime.IsZero() && records[0].trigTime.Sub(upub.firstFrameTime) > ARROWFILETIME)
+	if rotateSize || rotateTime {
+		upub.RotateFile()
+	}
+	upub.WriteRecords(records)
+}
+
+func (upub *UnifiedPublisher) RotateFile() {
+	upub.CloseFile()
+	upub.OpenFile()
 }

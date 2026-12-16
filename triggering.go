@@ -57,9 +57,9 @@ func (dsp *DataStreamProcessor) triggerAtSpecificSamples(i int, NPresamples int,
 	tt := stream.TimeOf(i)
 	sampPeriod := float32(1.0 / dsp.SampleRate)
 	record := &DataRecord{data: data, trigFrame: tf, trigTime: tt,
-		channelIndex: dsp.channelIndex, signed: stream.signed,
-		voltsPerArb: stream.voltsPerArb,
-		presamples:  NPresamples, sampPeriod: sampPeriod}
+		channelIndex: dsp.channelIndex, channelNumber: dsp.ChannelNumber,
+		signed: stream.signed, voltsPerArb: stream.voltsPerArb,
+		presamples: NPresamples, sampPeriod: sampPeriod}
 	return record
 }
 
@@ -297,7 +297,9 @@ func (dsp *DataStreamProcessor) TriggerData() (records []*DataRecord) {
 func (dsp *DataStreamProcessor) TriggerDataSecondary(secondaryTrigList []FrameIndex) (secRecords []*DataRecord) {
 	stream := dsp.stream
 	for _, st := range secondaryTrigList {
-		secRecords = append(secRecords, dsp.triggerAt(int(st-stream.firstFrameIndex)))
+		record := dsp.triggerAt(int(st - stream.firstFrameIndex))
+		record.secondary = true
+		secRecords = append(secRecords, record)
 	}
 	return secRecords
 }
