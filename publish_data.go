@@ -497,6 +497,7 @@ type ArrowWriter struct {
 	firstFrameTime  time.Time
 	isWriting       bool
 	isPaused        bool
+	experimentState *string
 	schema          *arrow.Schema
 	openFile        *countingFileWriter
 	builder         *array.RecordBuilder
@@ -558,6 +559,14 @@ type stopWritingMessage struct{}
 
 func (aw *ArrowWriter) StopWriting() {
 	aw.control <- stopWritingMessage{}
+}
+
+type setExperimentState struct {
+	state string
+}
+
+func (aw *ArrowWriter) SetExperimentState(state string) {
+	aw.control <- setExperimentState{state: state}
 }
 
 // releaseArrowBuilder releases the Arrow RecordBuilder when this object is being freed.
@@ -652,6 +661,7 @@ type zmqFrame0Meta struct {
 	IsWriting         bool         `json:"is_writing"`
 	OpenFile          *string      `json:"open_file"`
 	RunID             *int         `json:"run_id"`
+	ExperimentState   *string      `json:"state_label"`
 	BatchSeq          uint64       `json:"batch_seq"`
 	ChannelGroups     []GroupIndex `json:"channel_groups"`
 	SamplesPerPulse   int          `json:"samples_per_pulse"`
@@ -921,6 +931,7 @@ func (upub *UnifiedPublisher) flushZmq(pending *[]*DataRecord, st *zmqPublishSta
 	st.meta.Presamples = upub.NPresamples
 	st.meta.TimebaseS = upub.Frametime
 	st.meta.SubframeDivisions = upub.SubframeDiv
+	st.meta.ExperimentState = upub.experimentState
 	st.meta.BatchSeq = st.batchSeq
 	st.batchSeq++
 
@@ -974,6 +985,9 @@ func (upub *UnifiedPublisher) handleControlMessage(msg any, pendingDisk *[]*Data
 		upub.runID = nil
 	case pauseWritingMessage:
 		upub.isPaused = v.pause
+	case setExperimentState:
+		state := v.state
+		upub.experimentState = &state
 	}
 }
 

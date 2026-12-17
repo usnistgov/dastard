@@ -544,6 +544,9 @@ func (ds *AnySource) ProcessSegments(block *dataBlock) error {
 // SetExperimentStateLabel writes to a file with name like XXX_experiment_state.txt
 // the file is created upon the first call to this function for a given file writing
 func (ds *AnySource) SetExperimentStateLabel(timestamp time.Time, stateLabel string) error {
+	if ds.unipub != nil {
+		ds.unipub.SetExperimentState(stateLabel)
+	}
 	return ds.writingState.SetExperimentStateLabel(timestamp, stateLabel)
 }
 
