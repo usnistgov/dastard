@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -566,6 +568,37 @@ func (aw *ArrowWriter) releaseArrowBuilder() {
 	}
 }
 
+// getSocketDir finds the appropriate user-owned runtime cache directory for the
+// application named `appName`. It will live in /run/user/<UID>/ on normal linux,
+// or on the os.UserCacheDir() for macOS or any Linux without a /run/ tmpfs.
+// Use this to choose where the ZMQ ipc:// endpoint socket will live on the filesystem.
+func getSocketDir(appName string) (string, error) {
+	baseDir := os.Getenv("XDG_RUNTIME_DIR")
+
+	// On Linux, check /run/user/<UID> directly if XDG_RUNTIME_DIR isn't exported
+	if baseDir == "" && runtime.GOOS == "linux" {
+		runUser := fmt.Sprintf("/run/user/%d", os.Getuid())
+		if info, err := os.Stat(runUser); err == nil && info.IsDir() {
+			baseDir = runUser
+		}
+	}
+
+	// Fallback for macOS (~/Library/Caches) or Linux lacking /run/user/<UID> (~/.cache)
+	if baseDir == "" {
+		var err error
+		baseDir, err = os.UserCacheDir()
+		if err != nil {
+			baseDir = os.TempDir()
+		}
+	}
+
+	dir := filepath.Join(baseDir, appName)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 func (aw *ArrowWriter) StartSocket() error {
 	//  Socket to talk to clients
 	hostname := fmt.Sprintf("tcp://*:%d", Ports.Arrow)
@@ -575,6 +608,15 @@ func (aw *ArrowWriter) StartSocket() error {
 	}
 	pubSocket.SetSndhwm(100)
 	if err = pubSocket.Bind(hostname); err != nil {
+		return err
+	}
+	socketdir, err := getSocketDir("dastard")
+	if err != nil {
+		return err
+	}
+	tmpfile := filepath.Join(socketdir, "dastard-feed.ipc")
+	ipcEndpoint := fmt.Sprintf("ipc://%s", tmpfile)
+	if err = pubSocket.Bind(ipcEndpoint); err != nil {
 		return err
 	}
 	aw.socket = pubSocket
