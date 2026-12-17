@@ -631,7 +631,7 @@ func (aw *ArrowWriter) ensureSampleLength(nsamples int) error {
 }
 
 func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatch, bool) {
-	if len(records) == 0 || aw.builder == nil {
+	if len(records) == 0 {
 		return nil, false
 	}
 
@@ -765,14 +765,10 @@ func NewUniPub(source string, nchan int, chanGroups []GroupIndex, subframediv in
 	upub.Frametime = timebase.Seconds()
 	upub.control = make(chan any, 64)
 
-	if err := upub.initArrowBuilder(); err != nil {
-		ProblemLogger.Println("failed to initialize ArrowWriter:", err)
-	}
-
 	// By commenting out the upub.StartSocket(), we prevent writing all Arrows IPC packet data
 	// on port Ports.Arrows (=base+5). As of Oct 11, 2026, we think this feature is inefficient,
 	// confusing, and useless. Still, we'll leave the structure in place in case of future need.
-	// upub.StartSocket()
+	upub.StartSocket()
 	return upub
 }
 
