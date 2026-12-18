@@ -243,7 +243,6 @@ func (ds *AnySource) Stop() error {
 		ds.WriteControl(&wcc)
 	}
 	for _, dsp := range ds.processors {
-		dsp.RemovePubRecords()
 		dsp.RemovePubSummaries()
 		dsp.UniPub = nil
 	}
@@ -1125,8 +1124,7 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 		}
 		dsp.TriggerState = *ts
 
-		// Publish Records and Record Summaries over ZMQ. Not optional at this time.
-		dsp.SetPubRecords()
+		// Publish Record Summaries over ZMQ. Not optional at this time.
 		dsp.SetPubSummaries()
 		dsp.DataPublisher.UniPub = ds.unipub
 	}

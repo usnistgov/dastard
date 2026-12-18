@@ -168,9 +168,10 @@ DASTARD is a back-end program written in Go. It handles the "server" aspects of 
 
 We envision future control clients other than Dastard-commander. They should enable commanding from, for example, the beamline control system of a synchrotron.
 
-Futher reading:
-* [DASTARD.md](doc/DASTARD.md): info about Dastard internals (very technical!)
-* [BINARY_FORMATS.md](doc/BINARY_FORMATS.md): info about the binary data packets sent by Dastard (very technical!)
+Futher reading, all of it very technical:
+* [DASTARD.md](doc/DASTARD.md): info about Dastard internals
+* [BINARY_FORMATS.md](doc/BINARY_FORMATS.md): info about the binary data packets of pulse summary information sent by Dastard
+* [PORTS.md](doc/PORTS.md): info about the data and command communication ports used by Dastard
 
 ### Configuration
 DASTARD caches its configuration via the [Koanf](https://github.com/knadh/koanf) "library for reading configuration from different sources in different formats in Go applications". You can find your user file at `$HOME/.dastard/config.yaml`. It's human-readable, though you should normally never need to read or edit it. If you have configuration problems and cannot find another way out, it is okay to delete this file (or hide it temporarily in, for example, `/tmp/`). If you want some kind of global defaults that you want to persist even if that file is deleted, it is possible to create a global `/etc/dastard/config.yaml` file with a subset of the values you want to set by default.

@@ -561,9 +561,6 @@ func TestMain(m *testing.M) {
 
 	// Prevent zmq "dangling 'PUB' socket..." errors by closing the channels that
 	// will cause the zmq sockets to be destroyed.
-	if PubRecordsChan != nil {
-		close(PubRecordsChan)
-	}
 	if PubSummariesChan != nil {
 		close(PubSummariesChan)
 	}

@@ -10,12 +10,10 @@ import (
 
 // Portnumbers structs can contain all TCP port numbers used by Dastard.
 type Portnumbers struct {
-	RPC            int
-	Status         int
-	Trigs          int
-	SecondaryTrigs int
-	Summaries      int
-	Arrow          int
+	RPC       int
+	Status    int
+	Summaries int
+	Arrow     int
 }
 
 // Ports globally holds all TCP port numbers used by Dastard.
@@ -26,8 +24,9 @@ const BasePort = 5500
 func setPortnumbers(base int) {
 	Ports.RPC = base
 	Ports.Status = base + 1
-	Ports.Trigs = base + 2
-	Ports.SecondaryTrigs = base + 3
+	// These two are removed as of version 0.4.1 (December 2026)
+	// Ports.Trigs = base + 2
+	// Ports.SecondaryTrigs = base + 3
 	Ports.Summaries = base + 4
 	Ports.Arrow = base + 5
 }
@@ -44,7 +43,7 @@ type BuildInfo struct {
 
 // Build is a global holding compile-time information about the build
 var Build = BuildInfo{
-	Version: "0.4.0pre2",
+	Version: "0.4.1pre1",
 	Githash: "no git hash computed",
 	Gitdate: "no git commit date entered",
 	Date:    "no build date computed",

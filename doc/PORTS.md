@@ -12,10 +12,10 @@ DASTARD command-line, but for now it's a constant.  The TCP ports are:
 
 * **5500** (base+0): **Control**. JSON-RPC port for controlling DASTARD.  (JSON-RPC = "Remote Procedure Calls" specificed by JSON data format). Message format is defined by [json-rpc version 1.0](http://www.jsonrpc.org/specification_v1).
 * **5501** (base+1): **Status**. ZMQ PUB port where DASTARD reports its status to all control GUIs.
-* **5502** (base+2): **Pulses**. ZMQ PUB port where DASTARD puts all pulse records. Subscribe by 4-byte channel number. These are for Microscope to use, so it can plot data.
-* **5503** (base+3): **Secondary records**. ZMQ PUB port, same as BASE+2, except that here we put only the secondary triggered records (i.e from a group trigger).
+* **5502** (base+2): **Deprecated** Was used until version 0.4 (December 2026). 
+* **5503** (base+3): **Deprecated**
 * **5504** (base+4): **Pulse summaries**. ZMQ PUB port. Just has summary info and model fit coefficients.
-* **5505** (base+5): **Pulse data in Arrow IPC form**. _Currently disabled (Oct 2026)_ ZMQ PUB port. The same Apache Arrows data batch that is saved as live data.
+* **5505** (base+5): **Pulse data in Arrow IPC form**. ZMQ PUB port where DASTARD puts all pulse records. These are for Microscope to use, so it can plot data. The same Apache Arrows data batch that is saved as live data. This replaces the port (base+2), which put each pulse record in a single message, in a proprietary format.
 
 ### JSON-RPC commands (BASE+0)
 
@@ -42,10 +42,6 @@ Format is a text message-key (as a ZMQ frame) then a status block in JSON format
 * **MIX**: TDM mixing state. Like TRIGGER, publish all values that match as a block of identically mixed channels.
 * **WRITING**: contains output file information (type, filename, writing status stop/go/pause) (publish on change).
 * **CHANNELNAMES**: a list of the unique channel names.
-
-### Primary and secondary pulse records (BASE+2 and BASE+3)
-
-Each message on these ports consists of a single pulse record. The first 2 bytes are an int16 channel number, so that programs can subscribe to specific channels. The message format is found in file BINARY_FORMATS.md
 
 ### Pulse summaries (BASE+4)
 

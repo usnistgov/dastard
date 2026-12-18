@@ -14,7 +14,6 @@ import (
 
 func TestPublishData(t *testing.T) {
 	ljh2Testfile := filepath.Join("testData", "TestPublishData.ljh")
-	ljh3Testfile := filepath.Join("testData", "TestPublishData.ljh3")
 	offTestfile := filepath.Join("testData", "TestPublishData.off")
 
 	dp := DataPublisher{}
@@ -50,22 +49,9 @@ func TestPublishData(t *testing.T) {
 		t.Errorf("expected RemoveLJH22 to set numberWritten to 0")
 	}
 
-	if dp.HasPubRecords() {
-		t.Error("HasPubRecords() true, want false")
-	}
-	dp.SetPubRecords()
-
-	if !dp.HasPubRecords() {
-		t.Error("HasPubRecords() false, want true")
-	}
-
 	dp.PublishData(records)
 	if dp.numberWritten != 0 {
 		t.Errorf("expected PublishData to not increment numberWritten with only PubRecords enabled")
-	}
-	dp.RemovePubRecords()
-	if dp.HasPubRecords() {
-		t.Error("HasPubRecords() true, want false")
 	}
 
 	if dp.HasPubSummaries() {
@@ -110,9 +96,6 @@ func TestPublishData(t *testing.T) {
 		t.Error("HasOFF() true, want false")
 	}
 
-	if err := configurePubRecordsSocket(); err == nil {
-		t.Error("it should be an error to configurePubRecordsSocket twice")
-	}
 	if err := configurePubSummariesSocket(); err == nil {
 		t.Error("it should be an error to configurePubSummariesSocket twice")
 	}
@@ -168,7 +151,6 @@ func TestRawTypeToX(t *testing.T) {
 
 func BenchmarkPublish(b *testing.B) {
 	ljh2Testfile := filepath.Join("testData", "TestPublishData.ljh")
-	ljh3Testfile := filepath.Join("testData", "TestPublishData.ljh3")
 
 	d := make([]RawType, 1000)
 	rec := &DataRecord{data: d, presamples: 4}
@@ -184,12 +166,6 @@ func BenchmarkPublish(b *testing.B) {
 	}
 	startTime := time.Now()
 
-	b.Run("PubRecords", func(b *testing.B) {
-		dp := DataPublisher{}
-		dp.SetPubRecords()
-		defer dp.RemovePubRecords()
-		slowPart(b, dp, records)
-	})
 	b.Run("PubSummaries", func(b *testing.B) {
 		dp := DataPublisher{}
 		dp.SetPubSummaries()
@@ -205,8 +181,6 @@ func BenchmarkPublish(b *testing.B) {
 	})
 	b.Run("PubAll", func(b *testing.B) {
 		dp := DataPublisher{}
-		dp.SetPubRecords()
-		defer dp.RemovePubRecords()
 		dp.SetPubSummaries()
 		defer dp.RemovePubSummaries()
 		dp.SetLJH22(0, 0, len(d), 1, 0, startTime, 0, 0, 0, 0, 0, 0, 0,

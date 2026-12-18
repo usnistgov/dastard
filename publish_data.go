@@ -28,7 +28,6 @@ import (
 // DataPublisher contains many optional methods for publishing data; any Writers that are non-nil
 // will be used in each call to PublishData. One instance of this object exists for each data channel.
 type DataPublisher struct {
-	PubRecordsChan   chan []*DataRecord
 	PubSummariesChan chan []*DataRecord
 	LJH22            *ljh.Writer
 	OFF              *off.Writer
@@ -138,26 +137,6 @@ func (dp *DataPublisher) RemoveLJH22() {
 	dp.numberWritten = 0
 }
 
-// HasPubRecords return true if publishing records on PortTrigs Pub is occuring
-func (dp *DataPublisher) HasPubRecords() bool {
-	return dp.PubRecordsChan != nil
-}
-
-// SetPubRecords starts publishing records with zmq4 over tcp at port=PortTrigs
-func (dp *DataPublisher) SetPubRecords() {
-	if PubRecordsChan == nil {
-		configurePubRecordsSocket()
-	}
-	if dp.PubRecordsChan == nil {
-		dp.PubRecordsChan = PubRecordsChan
-	}
-}
-
-// RemovePubRecords stops publishing records on PortTrigs
-func (dp *DataPublisher) RemovePubRecords() {
-	dp.PubRecordsChan = nil
-}
-
 // HasPubSummaries return true if publishing summaries on PortSummaries Pub is occuring
 func (dp *DataPublisher) HasPubSummaries() bool {
 	return dp.PubSummariesChan != nil
@@ -191,10 +170,7 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 	// Track whether the records have been written to disk by any publisher
 	wrote := false
 
-	// Publish the records to the ZMQ ports for full records and/or record summaries.
-	if dp.HasPubRecords() {
-		dp.PubRecordsChan <- records
-	}
+	// Publish the records to the ZMQ ports for record summaries.
 	if dp.HasPubSummaries() {
 		dp.PubSummariesChan <- records
 	}
@@ -333,25 +309,8 @@ func messageRecords(rec *DataRecord) [][]byte {
 
 // Two library-global variables to allow sharing of zmq publisher sockets:
 
-// PubRecordsChan is used to enable multiple different DataPublishers to publish on the same zmq pub socket
-var PubRecordsChan chan []*DataRecord
-
 // PubSummariesChan is used to enable multiple different DataPublishers to publish on the same zmq pub socket
 var PubSummariesChan chan []*DataRecord
-
-// configurePubRecordsSocket should be run exactly one time.
-// It initializes PubRecordsChan and launches a goroutine
-// that reads from PubRecordsChan and publishes records on a ZMQ PUB socket at port PortTrigs.
-// This way even if goroutines in different threads want to publish records, they all use the same
-// zmq port. The goroutine can be stopped by closing PubRecordsChan.
-func configurePubRecordsSocket() error {
-	if PubRecordsChan != nil {
-		return fmt.Errorf("run configurePubRecordsSocket only one time")
-	}
-	var err error
-	PubRecordsChan, err = startSocket(Ports.Trigs, messageRecords)
-	return err
-}
 
 // configurePubSummariesSocket should be run exactly one time; analogue of configurePubRecordsSocket
 func configurePubSummariesSocket() error {
