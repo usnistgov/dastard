@@ -1383,11 +1383,11 @@ type DataRecord struct {
 	secondary bool
 
 	// Analyzed quantities
-	pretrigMean  float64
-	pretrigDelta float64
-	pulseAverage float64
-	pulseRMS     float64
-	peakValue    float64
+	pretrigMean  float32
+	pretrigSlope float32
+	pulseAverage float32
+	pulseRMS     float32
+	peakValue    float32
 
 	// Real time Analysis quantities
 	modelCoefs     []float64

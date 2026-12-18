@@ -367,7 +367,7 @@ segment by an integer factor (either by averaging or dropping samples).
 append the new data to the processor's stream.
 1. `dsp.TriggerData()` to compute _primary_ triggers only.
 1. `dsp.AnalyzeData()` to analyze any primary triggered records. Computes pretrigger mean and pretrigger delta
-(?), pulse average and pulse RMS for each record, and (if projectors exist) the record's model coefficients
+(?), pulse average and pulse RMS for each record. If projectors exist, it also computes the record's model coefficients
 (projections) and residual RMS. Store these results in the `DataRecord` object (`data_source.go`).
 1. `dsp.DataPublisher.PublishData(rec)` for the primary triggers.
 

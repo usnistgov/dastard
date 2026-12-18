@@ -5,6 +5,7 @@
 * Remove some unused features, including ability to write LJH 3 records (records of unequal size).
 * Remove ports BASE+2 and BASE+3 which published pulse records, one message per pulse, because the
   new ZMQ port with IPC batches is now standard. Keep BASE+4 (record summaries) for now.
+* Pulse analysis quantities (pretrigger mean, et al.) are now float32 types.
 
 **0.4.0** December 16, 2026
 * Add ability to write Arrows IPC stream files, combining all channels into a single pulse data file.

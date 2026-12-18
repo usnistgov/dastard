@@ -250,11 +250,11 @@ func (dsp *DataStreamProcessor) AnalyzeData(records []*DataRecord) {
 			valPTDelta += (dataVec.AtVec(i) - d0) * (float64(i) - xmean)
 		}
 		ptm := val / float64(npre)
-		rec.pretrigMean = ptm
+		rec.pretrigMean = float32(ptm)
 		if npre <= 1 {
-			rec.pretrigDelta = math.NaN()
+			rec.pretrigSlope = float32(math.NaN())
 		} else {
-			rec.pretrigDelta = valPTDelta * 12.0 / float64(npre*(npre+1))
+			rec.pretrigSlope = float32(valPTDelta*12.0) / float32(npre*(npre+1))
 		}
 
 		max := ptm
@@ -267,12 +267,12 @@ func (dsp *DataStreamProcessor) AnalyzeData(records []*DataRecord) {
 				max = val
 			}
 		}
-		rec.peakValue = max - ptm
+		rec.peakValue = float32(max - ptm)
 
 		N := float64(len(rec.data) - rec.presamples)
-		rec.pulseAverage = sum/N - ptm
+		rec.pulseAverage = float32(sum/N - ptm)
 		meanSquare := sum2/N - 2*ptm*(sum/N) + ptm*ptm
-		rec.pulseRMS = math.Sqrt(meanSquare)
+		rec.pulseRMS = float32(math.Sqrt(meanSquare))
 		if dsp.HasProjectors() {
 			rows, cols := dsp.projectors.Dims()
 			nbases := rows

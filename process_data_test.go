@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/chewxy/math32"
 	"gonum.org/v1/gonum/mat"
 )
 
@@ -82,8 +83,8 @@ func TestAnalyzeB(t *testing.T) {
 // TestAnalyzePre tests the DataChannel.AnalyzeData pretrigger computations
 func TestAnalyzePre(t *testing.T) {
 	data := make([]RawType, 20)
-	slopes := []float64{0, 1, 5, -2, -50, 0.333333, 1.5, 10.94}
-	firsts := []float64{40, 100, 1000}
+	slopes := []float32{0, 1, 5, -2, -50, 0.333333, 1.5, 10.94}
+	firsts := []float32{40, 100, 1000}
 	npres := []int{4, 7, 13}
 	for _, npre := range npres {
 		for _, m := range slopes {
@@ -93,7 +94,7 @@ func TestAnalyzePre(t *testing.T) {
 				sumxy := 0.0
 				sumx2 := 0.0
 				for j := range npre {
-					data[j] = RawType(b + m*float64(j) + 0.5)
+					data[j] = RawType(b + m*float32(j) + 0.5)
 					sum += float64(data[j])
 					sumx += float64(j)
 					sumx2 += float64(j * j)
@@ -108,8 +109,8 @@ func TestAnalyzePre(t *testing.T) {
 				dsp.AnalyzeData(records)
 
 				expect := RTExpect{
-					pretrigMean:  mean,
-					pretrigDelta: regressSlope * float64(npre-1)}
+					pretrigMean:  float32(mean),
+					pretrigDelta: float32(regressSlope) * float32(npre-1)}
 				testAnalyzePretrigCheck(t, rec, expect, "Analyze Pre")
 
 			}
@@ -118,11 +119,11 @@ func TestAnalyzePre(t *testing.T) {
 }
 
 type RTExpect struct {
-	Max            float64
-	RMS            float64
-	Avg            float64
-	pretrigMean    float64
-	pretrigDelta   float64
+	Max            float32
+	RMS            float32
+	Avg            float32
+	pretrigMean    float32
+	pretrigDelta   float32
 	ModelCoefs     []float64
 	ResidualStdDev float64
 }
@@ -156,7 +157,11 @@ func TestAnalyzeRealtimeBases(t *testing.T) {
 	expect := RTExpect{
 		ResidualStdDev: 1.7320508075688772,
 		ModelCoefs:     []float64{1, 2, 3},
-		pretrigMean:    1.0, pretrigDelta: math.NaN(), Avg: 2.0, Max: 3.0, RMS: 2.1602468994692865}
+		pretrigMean:    1.0,
+		pretrigDelta:   math32.NaN(),
+		Avg:            2.0,
+		Max:            3.0,
+		RMS:            2.1602468994692865}
 	testAnalyzeCheck(t, rec, expect, "Realtime A: 3 Bases, no Trunc")
 
 	// assign the projectors and basis
@@ -176,7 +181,7 @@ func TestAnalyzeRealtimeBases(t *testing.T) {
 	expect = RTExpect{
 		ResidualStdDev: 1.479019945774904,
 		ModelCoefs:     []float64{1},
-		pretrigMean:    1.0, pretrigDelta: math.NaN(), Avg: 2.0, Max: 3.0, RMS: 2.1602468994692865}
+		pretrigMean:    1.0, pretrigDelta: math32.NaN(), Avg: 2.0, Max: 3.0, RMS: 2.1602468994692865}
 	testAnalyzeCheck(t, rec, expect, "Realtime B: 1 Bases, no Trunc")
 
 	d = []RawType{1, 2, 3}
@@ -187,7 +192,11 @@ func TestAnalyzeRealtimeBases(t *testing.T) {
 	expect = RTExpect{
 		ResidualStdDev: 0,
 		ModelCoefs:     nil,
-		pretrigMean:    1.0, pretrigDelta: math.NaN(), Avg: 1.5, Max: 2.0, RMS: 1.5811388300841898}
+		pretrigMean:    1.0,
+		pretrigDelta:   math32.NaN(),
+		Avg:            1.5,
+		Max:            2.0,
+		RMS:            1.5811388300841898}
 	testAnalyzeCheck(t, rec, expect, "Realtime C: 3 Bases, record truncated at end")
 
 	d = []RawType{1, 2, 3}
@@ -198,7 +207,11 @@ func TestAnalyzeRealtimeBases(t *testing.T) {
 	expect = RTExpect{
 		ResidualStdDev: 0,
 		ModelCoefs:     nil,
-		pretrigMean:    math.NaN(), pretrigDelta: math.NaN(), Avg: math.NaN(), Max: math.NaN(), RMS: math.NaN()}
+		pretrigMean:    math32.NaN(),
+		pretrigDelta:   math32.NaN(),
+		Avg:            math32.NaN(),
+		Max:            math32.NaN(),
+		RMS:            math32.NaN()}
 	testAnalyzeCheck(t, rec, expect, "Realtime D: 3 Bases, record truncated at front")
 
 }
@@ -218,35 +231,35 @@ func testAnalyzeCheck(t *testing.T, rec *DataRecord, expect RTExpect, name strin
 		t.Log(name, "\nrec.modelCoefs", rec.modelCoefs)
 		t.Error("should equal expectModelCoefs", expect.ModelCoefs)
 	}
-	if rec.pretrigMean != expect.pretrigMean && !(math.IsNaN(rec.pretrigMean) && math.IsNaN(expect.pretrigMean)) {
+	if rec.pretrigMean != expect.pretrigMean && !(math32.IsNaN(rec.pretrigMean) && math32.IsNaN(expect.pretrigMean)) {
 		t.Errorf("Pretrigger mean = %v, want %v", rec.pretrigMean, expect.pretrigMean)
 		t.Logf("%v\n", rec)
 	}
-	if rec.pretrigDelta != expect.pretrigDelta && !(math.IsNaN(rec.pretrigDelta) && math.IsNaN(expect.pretrigDelta)) {
-		t.Errorf("Pretrigger delta = %v, want %v", rec.pretrigDelta, expect.pretrigDelta)
+	if rec.pretrigSlope != expect.pretrigDelta && !(math32.IsNaN(rec.pretrigSlope) && math32.IsNaN(expect.pretrigDelta)) {
+		t.Errorf("Pretrigger delta = %v, want %v", rec.pretrigSlope, expect.pretrigDelta)
 		t.Logf("%v\n", rec)
 	}
-	if rec.pulseAverage != expect.Avg && !(math.IsNaN(rec.pulseAverage) && math.IsNaN(expect.Avg)) {
+	if rec.pulseAverage != expect.Avg && !(math32.IsNaN(rec.pulseAverage) && math32.IsNaN(expect.Avg)) {
 		t.Errorf("%v, Pulse average = %v, want %v", name, rec.pulseAverage, expect.Avg)
 		t.Logf("%v\n", rec)
 	}
-	if rec.peakValue != expect.Max && !(math.IsNaN(rec.peakValue) && math.IsNaN(expect.Max)) {
+	if rec.peakValue != expect.Max && !(math32.IsNaN(rec.peakValue) && math32.IsNaN(expect.Max)) {
 		t.Errorf("%v, Peak value = %v, want %v", name, rec.peakValue, expect.Max)
 		t.Logf("%v\n", rec)
 	}
-	if rec.pulseRMS != expect.RMS && !(math.IsNaN(rec.pulseRMS) && math.IsNaN(expect.RMS)) {
+	if rec.pulseRMS != expect.RMS && !(math32.IsNaN(rec.pulseRMS) && math32.IsNaN(expect.RMS)) {
 		t.Errorf("%v, Pulse RMS = %v, want %v", name, rec.pulseRMS, expect.RMS)
 		t.Logf("%v\n", rec)
 	}
 }
 
 func testAnalyzePretrigCheck(t *testing.T, rec *DataRecord, expect RTExpect, name string) {
-	if math.Abs(rec.pretrigMean-expect.pretrigMean) > 1e-7 && !(math.IsNaN(rec.pretrigMean) && math.IsNaN(expect.pretrigMean)) {
+	if math32.Abs(rec.pretrigMean-expect.pretrigMean) > 1e-6 && !(math32.IsNaN(rec.pretrigMean) && math32.IsNaN(expect.pretrigMean)) {
 		t.Errorf("%s: Pretrigger mean = %v, want %v", name, rec.pretrigMean, expect.pretrigMean)
 		t.Logf("%v\n", rec)
 	}
-	if math.Abs(rec.pretrigDelta-expect.pretrigDelta) > 1e-7 && !(math.IsNaN(rec.pretrigDelta) && math.IsNaN(expect.pretrigDelta)) {
-		t.Errorf("%s: Pretrigger delta = %v, want %v", name, rec.pretrigDelta, expect.pretrigDelta)
+	if math32.Abs(rec.pretrigSlope-expect.pretrigDelta) > 1e-2 && !(math32.IsNaN(rec.pretrigSlope) && math32.IsNaN(expect.pretrigDelta)) {
+		t.Errorf("%s: Pretrigger delta = %v, want %v", name, rec.pretrigSlope, expect.pretrigDelta)
 		t.Logf("%v\n", rec)
 	}
 }
@@ -309,8 +322,8 @@ func TestDataSignedness(t *testing.T) {
 	records := []*DataRecord{rec}
 	type AnalyzeTests struct {
 		name   string
-		value  float64
-		expect float64
+		value  float32
+		expect float32
 	}
 
 	rec.signed = false
@@ -321,7 +334,7 @@ func TestDataSignedness(t *testing.T) {
 		{"pulse average", rec.pulseAverage, -43687.666667},
 	}
 	for _, x := range testsU {
-		if math.Abs(x.value-x.expect) > 1e-5 {
+		if math32.Abs(x.value-x.expect) > 1e-5 {
 			t.Errorf("AnalyzeData unsigned -> %s = %f, want %f", x.name, x.value, x.expect)
 		}
 	}
@@ -334,7 +347,7 @@ func TestDataSignedness(t *testing.T) {
 		{"pulse average", rec.pulseAverage, 3.0},
 	}
 	for _, x := range testsS {
-		if math.Abs(x.value-x.expect) > 1e-5 {
+		if math32.Abs(x.value-x.expect) > 1e-5 {
 			t.Errorf("AnalyzeData signed -> %s = %f, want %f", x.name, x.value, x.expect)
 		}
 	}
