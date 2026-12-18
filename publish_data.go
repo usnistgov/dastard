@@ -429,6 +429,11 @@ func (aw *ArrowWriter) initArrowBuilder() error {
 		{Name: "timestamp", Type: arrow.FixedWidthTypes.Timestamp_us, Nullable: false},
 		{Name: "subframecount", Type: arrow.PrimitiveTypes.Uint64, Nullable: false},
 		{Name: "channel_number", Type: arrow.PrimitiveTypes.Int16, Nullable: false},
+		{Name: "pretrig_mean", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
+		{Name: "pretrig_slope", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
+		{Name: "pulse_average", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
+		{Name: "pulse_rms", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
+		{Name: "peak_value", Type: arrow.PrimitiveTypes.Float32, Nullable: true},
 		{Name: "is_secondary", Type: arrow.FixedWidthTypes.Boolean, Nullable: false},
 	}, nil)
 
@@ -611,7 +616,12 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 	tsBldr := aw.builder.Field(1).(*array.TimestampBuilder)
 	sfcBldr := aw.builder.Field(2).(*array.Uint64Builder)
 	cnumBldr := aw.builder.Field(3).(*array.Int16Builder)
-	secBldr := aw.builder.Field(4).(*array.BooleanBuilder)
+	pretrigMeanBldr := aw.builder.Field(4).(*array.Float32Builder)
+	pretrigDeltaBldr := aw.builder.Field(5).(*array.Float32Builder)
+	pulseAvgBldr := aw.builder.Field(6).(*array.Float32Builder)
+	pulseRmsBldr := aw.builder.Field(7).(*array.Float32Builder)
+	peakValBldr := aw.builder.Field(8).(*array.Float32Builder)
+	secBldr := aw.builder.Field(9).(*array.BooleanBuilder)
 
 	for _, rec := range records {
 		if len(rec.data) != sampleLen {
@@ -624,6 +634,11 @@ func (aw *ArrowWriter) buildRecordBatch(records []*DataRecord) (arrow.RecordBatc
 		tsBldr.Append(arrow.Timestamp(rec.trigTime.UnixMicro()))
 		sfcBldr.Append(uint64(rec.trigFrame) * 64)
 		cnumBldr.Append(int16(rec.channelNumber))
+		pretrigMeanBldr.Append(rec.pretrigMean)
+		pretrigDeltaBldr.Append(rec.pretrigSlope)
+		pulseAvgBldr.Append(rec.pulseAverage)
+		pulseRmsBldr.Append(rec.pulseRMS)
+		peakValBldr.Append(rec.peakValue)
 		secBldr.Append(rec.secondary)
 	}
 
