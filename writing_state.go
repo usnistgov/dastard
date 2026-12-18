@@ -16,7 +16,6 @@ type WritingState struct {
 	FilenamePattern                   string
 	WriteLJH22                        bool // which file formats are active
 	WriteOFF                          bool
-	WriteLJH3                         bool
 	WriteArrows                       bool
 	FlushAlsoSyncs                    bool
 	experimentStateFile               *os.File
@@ -60,7 +59,6 @@ func (ws *WritingState) ComputeState() *WritingState {
 	copyState.ExternalTriggerFilename = ws.ExternalTriggerFilename
 	copyState.externalTriggerNumberObserved = ws.externalTriggerNumberObserved
 	copyState.WriteLJH22 = ws.WriteLJH22
-	copyState.WriteLJH3 = ws.WriteLJH3
 	copyState.WriteOFF = ws.WriteOFF
 	copyState.WriteArrows = ws.WriteArrows
 	copyState.FlushAlsoSyncs = ws.FlushAlsoSyncs
@@ -75,7 +73,6 @@ func (ws *WritingState) Start(filenamePattern, path string, config *WriteControl
 	ws.Paused = false
 	ws.BasePath = path
 	ws.WriteLJH22 = config.WriteLJH22
-	ws.WriteLJH3 = config.WriteLJH3
 	ws.WriteOFF = config.WriteOFF
 	ws.WriteArrows = config.WriteArrows
 	ws.FlushAlsoSyncs = config.FlushAlsoSyncs

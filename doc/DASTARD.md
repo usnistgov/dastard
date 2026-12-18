@@ -412,8 +412,6 @@ writing is paused, or if no output writing types are active, return.
 1. If LJH 2.2 writing is active, then
 `LJH22.WriteRecord(rec)` is called on each (first writing the header if this is the first record written to
 that output file).
-1. If LJH 3 writing is active, then `LJH3.WriteRecord(rec)` is called on each (first
-writing the header if this is the first record written to that output file).
 1. If OFF writing is active, then
 `OFF.WriteRecord(rec)` is called on each (first writing the header if this is the first record written to that
 output file).
@@ -439,4 +437,4 @@ values that would be stored in OFF files).
 The published data messages are described in detail in `BINARY_FORMATS.md` in this directory.
 
 The actual writing to file(s) is straightforward and serialized, so we won't describe it further. Code appears
-in `ljh/ljh.go` (LJH 2.2 and 3.0 files) and `off/off.go` (OFF files).
+in `ljh/ljh.go` (LJH 2.2 and 3.0 files, though LJH 3 are not currently used in DASTARD) and `off/off.go` (OFF files).

@@ -144,7 +144,6 @@ func TestWritingFiles(t *testing.T) {
 	config.Request = "Start"
 	config.WriteLJH22 = true
 	config.WriteOFF = true
-	config.WriteLJH3 = true
 	if err := ds.WriteControl(config); err != nil {
 		t.Errorf("%v\n%v", err, config.Request)
 	}
@@ -156,9 +155,6 @@ func TestWritingFiles(t *testing.T) {
 	}
 	if ds.processors[1].DataPublisher.HasOFF() {
 		t.Error("WriteOFF resulting in HasOFF for a channel without projectors")
-	}
-	if !ds.processors[0].DataPublisher.HasLJH3() {
-		t.Error("WriteLJH3 did not result in HasLJH3")
 	}
 	config.Request = "PAUSE"
 	if err := ds.WriteControl(config); err != nil {
@@ -186,9 +182,6 @@ func TestWritingFiles(t *testing.T) {
 	}
 	if ds.processors[0].DataPublisher.HasOFF() {
 		t.Error("Stop did not result in !HasOFF")
-	}
-	if ds.processors[0].DataPublisher.HasLJH3() {
-		t.Error("Stop did not result in !HasLJH3")
 	}
 
 	fileContents, err2 := os.ReadFile(experimentStateFilename)

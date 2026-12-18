@@ -254,20 +254,6 @@ func BenchmarkLJH22(b *testing.B) {
 		b.SetBytes(int64(2 * len(data)))
 	}
 }
-func BenchmarkLJH3(b *testing.B) {
-	w := Writer3{FileName: "writertest.ljh"}
-	w.CreateFile()
-	w.WriteHeader()
-	data := make([]uint16, 1000)
-
-	for b.Loop() {
-		err := w.WriteRecord(0, 0, 0, data)
-		if err != nil {
-			b.Fatal(fmt.Sprint(err))
-		}
-		b.SetBytes(int64(2 * len(data)))
-	}
-}
 func BenchmarkFileWrite(b *testing.B) {
 	f, _ := os.Create("benchmark.ljh")
 	data := make([]byte, 2000)

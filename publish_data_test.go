@@ -84,27 +84,6 @@ func TestPublishData(t *testing.T) {
 		t.Error("HasPubSummaries() true, want false")
 	}
 
-	dp.SetLJH3(0, 0, 0, 0, 0, 0, ljh3Testfile)
-	if err := dp.PublishData(records); err != nil {
-		t.Error("failed to publish record")
-	}
-	if dp.LJH3.RecordsWritten != 3 {
-		t.Error("wrong number of RecordsWritten, want 3, have", dp.LJH3.RecordsWritten)
-	}
-	if dp.numberWritten != 3 {
-		t.Errorf("expected PublishedData to increment numberWritten, (want %d, found %d)", 3, dp.numberWritten)
-	}
-	if !dp.HasLJH3() {
-		t.Error("HasLJH3() false, want true")
-	}
-	dp.RemoveLJH3()
-	if dp.numberWritten != 0 {
-		t.Errorf("expected RemoveLJH3 to set numberWritten to 0")
-	}
-	if dp.HasLJH3() {
-		t.Error("HasLJH3() true, want false")
-	}
-
 	nbases := 3
 	nsamples := 4
 	projectors := mat.NewDense(nbases, nsamples, make([]float64, nbases*nsamples))
@@ -224,12 +203,6 @@ func BenchmarkPublish(b *testing.B) {
 		defer dp.RemoveLJH22()
 		slowPart(b, dp, records)
 	})
-	b.Run("PubLJH3", func(b *testing.B) {
-		dp := DataPublisher{}
-		dp.SetLJH3(0, 0, 0, 0, 0, 0, ljh3Testfile)
-		defer dp.RemoveLJH3()
-		slowPart(b, dp, records)
-	})
 	b.Run("PubAll", func(b *testing.B) {
 		dp := DataPublisher{}
 		dp.SetPubRecords()
@@ -239,8 +212,6 @@ func BenchmarkPublish(b *testing.B) {
 		dp.SetLJH22(0, 0, len(d), 1, 0, startTime, 0, 0, 0, 0, 0, 0, 0,
 			ljh2Testfile, "testSource", "chanX", 1, Pixel{})
 		defer dp.RemoveLJH22()
-		dp.SetLJH3(0, 0, 0, 0, 0, 0, ljh3Testfile)
-		defer dp.RemoveLJH3()
 		slowPart(b, dp, records)
 	})
 	b.Run("PubNone", func(b *testing.B) {

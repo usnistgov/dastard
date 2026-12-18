@@ -31,7 +31,6 @@ type DataPublisher struct {
 	PubRecordsChan   chan []*DataRecord
 	PubSummariesChan chan []*DataRecord
 	LJH22            *ljh.Writer
-	LJH3             *ljh.Writer3
 	OFF              *off.Writer
 	UniPub           *UnifiedPublisher
 	WritingPaused    bool
@@ -44,13 +43,10 @@ func (dp *DataPublisher) SetPause(pause bool) {
 	dp.Flush()
 }
 
-// Flush calls Flush for each active writer that has a Flush command (LJH22, LJH3, OFF)
+// Flush calls Flush for each active writer that has a Flush command (LJH22, OFF)
 func (dp *DataPublisher) Flush() {
 	if dp.HasLJH22() {
 		dp.LJH22.Flush()
-	}
-	if dp.HasLJH3() {
-		dp.LJH3.Flush()
 	}
 	if dp.HasOFF() {
 		dp.OFF.Flush()
@@ -91,38 +87,6 @@ func (dp *DataPublisher) RemoveOFF() {
 	dp.OFF = nil
 	dp.numberWritten = 0
 
-}
-
-// SetLJH3 adds an LJH3 writer to dp, the .file attribute is nil, and will be instantiated upon next call to dp.WriteRecord
-func (dp *DataPublisher) SetLJH3(ChannelIndex int, Timebase float64,
-	NumberOfRows, NumberOfColumns, SubframeDivisions, SubframeOffset int,
-	FileName string) {
-	w := ljh.Writer3{
-		ChannelIndex:      ChannelIndex,
-		Timebase:          Timebase,
-		NumberOfRows:      NumberOfRows,
-		NumberOfColumns:   NumberOfColumns,
-		SubframeDivisions: SubframeDivisions,
-		SubframeOffset:    SubframeOffset,
-		FileName:          FileName,
-	}
-	dp.LJH3 = &w
-	dp.WritingPaused = false
-	dp.numberWritten = 0
-}
-
-// HasLJH3 returns true if LJH3 is non-nil, eg if writing to LJH3 is occuring
-func (dp *DataPublisher) HasLJH3() bool {
-	return dp.LJH3 != nil
-}
-
-// RemoveLJH3 closes existing LJH3 file and assign .LJH3=nil
-func (dp *DataPublisher) RemoveLJH3() {
-	if dp.LJH3 != nil {
-		dp.LJH3.Close()
-	}
-	dp.LJH3 = nil
-	dp.numberWritten = 0
 }
 
 // SetLJH22 adds an LJH22 writer to dp.
@@ -216,9 +180,9 @@ func (dp *DataPublisher) RemovePubSummaries() {
 
 // PublishData publishes each record in the slice `records` onto each
 // active specific publisher, including the ZMQ record port, the ZMQ
-// summary port, and the 3 possible disk file types (LJH22, LJH3, OFF).
+// summary port, and the 3 possible disk file types (LJH22, OFF, Arrows).
 // The first step is to publish the full record and/or a record summary to the relevant ZMQ ports.
-// The second is to store the records into any active LJH22, LJH3, and/or OFF writers.
+// The second is to store the records into any active LJH22, OFF, and/or Arrows writers.
 func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 	if len(records) == 0 {
 		return nil
@@ -260,20 +224,6 @@ func (dp *DataPublisher) PublishData(records []*DataRecord) error {
 		for _, record := range records {
 			nano := record.trigTime.UnixNano()
 			dp.LJH22.WriteRecord(int64(record.trigFrame), int64(nano)/1000, rawTypeToUint16(record.data))
-		}
-		wrote = true
-	}
-	if dp.HasLJH3() {
-		if !dp.LJH3.HeaderWritten {
-			err := dp.LJH3.CreateFile()
-			if err != nil {
-				return err
-			}
-			dp.LJH3.WriteHeader()
-		}
-		for _, record := range records {
-			nano := record.trigTime.UnixNano()
-			dp.LJH3.WriteRecord(int32(record.presamples+1), int64(record.trigFrame), int64(nano)/1000, rawTypeToUint16(record.data))
 		}
 		wrote = true
 	}

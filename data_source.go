@@ -682,7 +682,7 @@ func makeDirectory(basepath string) (string, string, int, error) {
 }
 
 // WriteControl changes the data writing start/stop/pause/unpause state
-// For (WriteLJH22 == true) and/or (WriteLJH3 == true), all channels will have writing enabled
+// For (WriteLJH22 == true) and/or (WriteArrow == true), all channels will have writing enabled
 // For (WriteOFF == true), only chanels with projectors set will have writing enabled
 func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 	requestStr := strings.ToUpper(config.Request)
@@ -719,7 +719,6 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 		for _, dsp := range ds.processors {
 			dsp.DataPublisher.RemoveLJH22()
 			dsp.DataPublisher.RemoveOFF()
-			dsp.DataPublisher.RemoveLJH3()
 		}
 
 		if ds.unipub != nil {
@@ -745,15 +744,15 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 
 // writeControlStart handles the most complex case of WriteControl: starting to write.
 func (ds *AnySource) writeControlStart(config *WriteControlConfig) error {
-	if !(config.WriteLJH22 || config.WriteOFF || config.WriteLJH3 || config.WriteArrows) {
-		return fmt.Errorf("all of (WriteLJH22, WriteOFF, WriteLJH3, WriteArrows) are false")
+	if !(config.WriteLJH22 || config.WriteOFF || config.WriteArrows) {
+		return fmt.Errorf("all of (WriteLJH22, WriteOFF, WriteArrows) are false")
 	}
 
 	for _, dsp := range ds.processors {
-		if dsp.DataPublisher.HasLJH22() || dsp.DataPublisher.HasOFF() || dsp.DataPublisher.HasLJH3() {
+		if dsp.DataPublisher.HasLJH22() || dsp.DataPublisher.HasOFF() {
 			return fmt.Errorf(
-				"writing already in progress, stop writing before starting again. Currently: LJH22 %v, OFF %v, LJH3 %v",
-				dsp.DataPublisher.HasLJH22(), dsp.DataPublisher.HasOFF(), dsp.DataPublisher.HasLJH3())
+				"writing already in progress, stop writing before starting again. Currently: LJH22 %v, OFF %v",
+				dsp.DataPublisher.HasLJH22(), dsp.DataPublisher.HasOFF())
 		}
 		dsp.DataPublisher.numberWritten = 0
 	}
@@ -849,12 +848,6 @@ func (ds *AnySource) writeControlStart(config *WriteControlConfig) error {
 				dsp.modelDescription, pixel)
 			dsp.DataPublisher.OFF.SetFlushAlsoSyncs(config.FlushAlsoSyncs)
 			channelsWithOff++
-		}
-		if config.WriteLJH3 {
-			filename := fmt.Sprintf(filenamePattern, dsp.Name, "ljh3")
-			dsp.DataPublisher.SetLJH3(i, timebase, nrows, ncols, ds.subframeDivisions,
-				ds.subframeOffsets[i], filename)
-			dsp.DataPublisher.LJH3.SetFlushAlsoSyncs(config.FlushAlsoSyncs)
 		}
 	}
 

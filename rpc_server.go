@@ -444,7 +444,6 @@ type WriteControlConfig struct {
 	Path            string // write in a new directory under this path
 	WriteLJH22      bool   // turn on one or more file formats
 	WriteOFF        bool
-	WriteLJH3       bool
 	WriteArrows     bool
 	FlushAlsoSyncs  bool
 	Intention       string // such as "testing", "noise", "pulses"
