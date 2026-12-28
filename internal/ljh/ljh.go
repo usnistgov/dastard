@@ -22,7 +22,7 @@ const BUFIOSIZE = 65536
 // The capacity of unprocessed pulse records before even the "asynchronous" writes will block.
 const WRITECHANCAPACITY = 1000
 
-// Flush the ouputfile regularly at this interval
+// Flush the output file regularly at this interval
 const FLUSHINTERVAL = 3 * time.Second
 
 // PulseRecord is the interface for individual pulse records
@@ -422,7 +422,7 @@ header:
 	r.recordLength += r.WordSize * r.Samples
 
 	// To find the header length is a big pain, because the bufio Reader and Scanner
-	// outsmart us by not reporting the \r and/or \n line delimeters to us. We must
+	// outsmart us by not reporting the \r and/or \n line delimiters to us. We must
 	// re-find the end-header line, then consume any \r and \n that follow it.
 	// We can start at textLength, though, because that's a lower bound on the number of bytes
 	// in the complete header.

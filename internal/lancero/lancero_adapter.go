@@ -271,7 +271,7 @@ func (a *adapter) stop() error {
 	return nil
 }
 
-// Wait until a the threshold amount of data is available.
+// Wait until a threshold amount of data is available.
 // Return timestamp when ready, duration since last ready, and error.
 func (a *adapter) wait() (time.Time, time.Duration, error) {
 	now := time.Now()

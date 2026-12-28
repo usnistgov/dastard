@@ -1005,7 +1005,7 @@ awaitmoredata:
 // If the block has a non-nil error, this goroutine will also close rs.nextBlock.
 // The ResonatorSource version also has to monitor the timeout channel and wait for
 // the buffersChan to yield real, valid Resonator data.
-// TODO: if there are any configuations that can change mid-run (analogous to Mix
+// TODO: if there are any configurations that can change mid-run (analogous to Mix
 // for Lancero), we'll also want to handle those changes in this loop.
 func (rs *ResonatorSource) getNextBlock() chan *dataBlock {
 	panicTime := time.Duration(cap(rs.buffersChan)) * rs.readPeriod

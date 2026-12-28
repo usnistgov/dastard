@@ -34,7 +34,7 @@ func parseOptions() error {
 	flag.IntVar(&opt.length, "l", 32, "frame length")
 	flag.IntVar(&opt.verbosity, "v", 0, "verbosity level")
 	flag.IntVar(&opt.threshold, "t", 1024, "threshold (in frames), fill level interrupt")
-	flag.IntVar(&opt.nSamples, "n", 0, "number of samples to acquire (<=0 means run indenfinitely)")
+	flag.IntVar(&opt.nSamples, "n", 0, "number of samples to acquire (<=0 means run indefinitely)")
 	flag.IntVar(&imask, "m", 0xffff, "channel mask for each of 16 channels")
 	flag.StringVar(&opt.output, "o", "", "output filename")
 	flag.BoolVar(&opt.simulate, "s", false, "simulate data (if false, read from fibers)")

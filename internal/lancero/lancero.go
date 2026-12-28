@@ -17,7 +17,7 @@ import (
 	"github.com/davecgh/go-spew/spew"
 )
 
-// Lanceroer is the interaface shared by Lancero and NoHardware
+// Lanceroer is the interface shared by Lancero and NoHardware
 // used to allow testing without lancero hardware
 type Lanceroer interface {
 	ChangeRingBuffer(int, int) error
@@ -127,7 +127,7 @@ func (lan *Lancero) StopCollector() error {
 	return lan.collector.stop()
 }
 
-// Wait until a the threshold amount of data is available.
+// Wait until a threshold amount of data is available.
 // Return timestamp when ready, duration since last ready, and error.
 func (lan *Lancero) Wait() (time.Time, time.Duration, error) {
 	return lan.adapter.wait()
@@ -154,13 +154,13 @@ func (lan *Lancero) InspectAdapter() uint32 {
 }
 
 // FindFrameBits (buffer, offset) studies the buffer and returns (q,p,n,err).
-// buffer is the raw data; offset is the byte where frame bits are expected in
+// buffer is the raw data; offset is the byte where frame bits are expected
 // in the least significant bit. So if the offset is b, frame bits will be expected
 // in buffer[b]&1, buffer[b+4]&1, buffer[b+8]&1, etc.
 //
 // q index of word with first frame bit following non-frame index
 // p index of word with next  frame bit following non-frame index
-// word means 4 bytes: errLerrMfbkLfbkM (L=least signifiant byte, M=most significant byte)
+// word means 4 bytes: errLerrMfbkLfbkM (L=least significant byte, M=most significant byte)
 // n number of consecutive words with frame bit set, starting at q
 // err is nil if q,p,n all found as expected
 func FindFrameBits(b []byte, offset int) (int, int, int, error) {

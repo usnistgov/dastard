@@ -141,7 +141,7 @@ type LanceroDastardOutputJSON struct {
 
 // Configure sets up the internal buffers with given size, speed, and min/max.
 // FiberMask must be identical across all cards, 0xFFFF uses all fibers, 0x0001 uses only fiber 0
-// ClockMhz must be identical arcross all cards, as of June 2018 it's always 125
+// ClockMhz must be identical across all cards, as of June 2018 it's always 125
 // CardDelay can have one value, which is shared across all cards, or must be one entry per card
 // ActiveCards is a slice of indices into ls.devices to activate
 // AvailableCards is an output, contains a sorted slice of valid indices for use in ActiveCards
@@ -649,7 +649,7 @@ func (ls *LanceroSource) launchLanceroReader() {
 			case <-ticker.C:
 				timeSinceLastSuccesfulRead := time.Since(lastSuccesfulRead)
 				if timeSinceLastSuccesfulRead > 10*time.Second {
-					panic("too long since last succesful read")
+					panic("too long since last successful read")
 				}
 				var buffers [][]RawType
 				framesUsed := math.MaxInt64

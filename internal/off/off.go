@@ -3,11 +3,11 @@
 // OFF files have a JSON header followed by a single newline
 // after the header records are written sequentially in little endian format
 // bytes		type			meaning
-// 0-3      int32     recordSamples (could be calculated from nearest neighbor pulses in princple)
-// 4-7      int32     recordPreSamples (could be calculated from nearest neighbor pulses in princple)
+// 0-3      int32     recordSamples (could be calculated from nearest neighbor pulses in principle)
+// 4-7      int32     recordPreSamples (could be calculated from nearest neighbor pulses in principle)
 // 8-15     int64     framecount
 // 16-23    int64     timestamp from time.Time.UnixNano()
-// 24-27    float32   pretriggerMean (from raw data, not from modeled pulse, really shouldn't be neccesary, just in case for now!)
+// 24-27    float32   pretriggerMean (from raw data, not from modeled pulse, really shouldn't be necessary, just in case for now!)
 // 28-31    float32   residualStdDev (in raw data space, not Mahalanobis distance)
 // 32-Z     float32   the NumberOfBases model coefficients of the pulse projected in to the model
 // Z = 31+4*NumberOfBases
@@ -32,7 +32,7 @@ const BUFIOSIZE = 65536
 // The capacity of unprocessed pulse records before even the "asynchronous" writes will block.
 const WRITECHANCAPACITY = 1000
 
-// Flush the ouputfile regularly at this interval
+// Flush the output file regularly at this interval
 const FLUSHINTERVAL = 3 * time.Second
 
 // Writer writes OFF files
@@ -140,7 +140,7 @@ func (w *Writer) HeaderWritten() bool {
 	return w.headerWritten
 }
 
-// RecordsWritten return the nunber of records written.
+// RecordsWritten returns the number of records written.
 func (w *Writer) RecordsWritten() int {
 	return w.recordsWritten
 }

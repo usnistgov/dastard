@@ -98,7 +98,7 @@ func (dp *DataPublisher) SetLJH3(ChannelIndex int, Timebase float64,
 	dp.numberWritten = 0
 }
 
-// HasLJH3 returns true if LJH3 is non-nil, eg if writing to LJH3 is occuring
+// HasLJH3 returns true if LJH3 is non-nil, eg if writing to LJH3 is occurring
 func (dp *DataPublisher) HasLJH3() bool {
 	return dp.LJH3 != nil
 }
@@ -161,7 +161,7 @@ func (dp *DataPublisher) RemoveLJH22() {
 	dp.numberWritten = 0
 }
 
-// HasPubRecords return true if publishing records on PortTrigs Pub is occuring
+// HasPubRecords returns true if publishing records on PortTrigs Pub is occurring
 func (dp *DataPublisher) HasPubRecords() bool {
 	return dp.PubRecordsChan != nil
 }
@@ -181,7 +181,7 @@ func (dp *DataPublisher) RemovePubRecords() {
 	dp.PubRecordsChan = nil
 }
 
-// HasPubSummaries return true if publishing summaries on PortSummaries Pub is occuring
+// HasPubSummaries returns true if publishing summaries on PortSummaries Pub is occurring
 func (dp *DataPublisher) HasPubSummaries() bool {
 	return dp.PubSummariesChan != nil
 }
@@ -196,7 +196,7 @@ func (dp *DataPublisher) SetPubSummaries() {
 	}
 }
 
-// RemovePubSummaries stop publing summaries on PortSummaires
+// RemovePubSummaries stops publishing summaries on PortSummaries
 func (dp *DataPublisher) RemovePubSummaries() {
 	dp.PubSummariesChan = nil
 }

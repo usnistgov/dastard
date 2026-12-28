@@ -61,7 +61,7 @@ func kinkModel(k float64, x float64, a float64, b float64, c float64) float64 {
 
 // kinkModelResult given k, xdata and ydata does a X2 fit for parameters a,b,c
 // takes k, an index into xdata and into ydata
-// returns ymodel - the model values evaluaed at the xdata
+// returns ymodel - the model values evaluated at the xdata
 // returns a,b,c the model parameters
 // returns X2 the sum of squares of difference between ymodel and ydata
 // kinkModel(x) = a+b(x-k) for x<k and a+c(x-k) for x>=k
@@ -69,9 +69,9 @@ func kinkModel(k float64, x float64, a float64, b float64, c float64) float64 {
 func kinkModelResult(k float64, xdata []float64, ydata []float64) ([]float64, float64, float64, float64, float64, error) {
 	var sdxi, sdxj, sdxi2, sdxj2, sy, syidxi, syjdxj float64
 	// xi - (imaginary) list of xdata values with values less than k
-	// xj - (imaginary) list of xdata values with values greater than or equal to to k
+	// xj - (imaginary) list of xdata values with values greater than or equal to k
 	// yi - (imaginary) list of ydata values where corresponding xdata value is less than k
-	// yi - (imaginary) list of ydata values where corresponding xdata value is greater than or equal to to k
+	// yi - (imaginary) list of ydata values where corresponding xdata value is greater than or equal to k
 	// sdxi - sum of xi, with k subtracted from each value
 	// sdxj - sum of xj, with k subtracted from each value
 	// other variables follow same pattern
@@ -111,7 +111,7 @@ func kinkModelResult(k float64, xdata []float64, ydata []float64) ([]float64, fl
 }
 
 // kinkModelFit return the k in ks that results in the lowest X2 when passed to kinkModelResult along with xdata and ydata
-// also returns X2min. Immediatley returns with the error from kinkModelResult if kinkModelResult returns a non-nil error
+// also returns X2min. Immediately returns with the error from kinkModelResult if kinkModelResult returns a non-nil error
 func kinkModelFit(xdata []float64, ydata []float64, ks []float64) (float64, float64, error) {
 	var X2min float64
 	X2min = math.MaxFloat64
@@ -301,7 +301,7 @@ func (s *EMTState) edgeMultiComputeRecordSpecs(raw []RawType, frameIndexOfraw0 F
 	if iFirst < maxLookback { // state has been reset
 		iFirst = maxLookback
 		if s.iFirstCheckSentinel {
-			log.Println("reseting edge multi state unexpectedly")
+			log.Println("resetting edge multi state unexpectedly")
 		}
 		s.reset()
 		s.iFirstCheckSentinel = true
@@ -327,9 +327,9 @@ func (s *EMTState) edgeMultiComputeRecordSpecs(raw []RawType, frameIndexOfraw0 F
 	// Important cases:
 	// 1. v doesn't point to a record (aka v==0)
 	// 2. v points to a record far from iLast, we need to recordize it now and signal that
-	// to the next call of this funciton
+	// to the next call of this function
 	// 3. v points to a record near iLast, and we can't handle it until we get more data
-	// we just need to make sure we perserve enough data to recordize u later
+	// we just need to make sure we preserve enough data to recordize u later
 	nextFrameIndexToInspect := FrameIndex(iFirst) + frameIndexOfraw0
 	if 0 < v && v < nextFrameIndexToInspect-FrameIndex(s.nsamp) {
 		// here we handle cases 1 and 2
@@ -342,7 +342,7 @@ func (s *EMTState) edgeMultiComputeRecordSpecs(raw []RawType, frameIndexOfraw0 F
 		u = v // we signal that this has already been recordized by setting u = v
 		// edgeMultiShouldRecord has a special case to check for u==v and not recordize
 	}
-	// case 3 is handled by ensuring that we always have atleast npre samples left after trimming
+	// case 3 is handled by ensuring that we always have at least npre samples left after trimming
 	// trimming is handled by edgeMultiTriggerComputeAppend
 	// the maximum possible value of v that hasn't recordized is nextFrameIndexToInspect-FrameIndex(s.nsamp)
 	// and we will at most look back npre samples from there, so we should preserve at least nsamp+npre samples before

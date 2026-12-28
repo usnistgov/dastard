@@ -1,4 +1,4 @@
-# Interting an arbitrary subset of µMUX (or other Resonator) channels
+# Inverting an arbitrary subset of µMUX (or other Resonator) channels
 
 In February 2024, for the HEATES experiment at J-PARC, we needed the ability in software to invert the sign of an arbitrary subset of channels ([issue 330](https://github.com/usnistgov/dastard/issues/330)).
 

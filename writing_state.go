@@ -143,7 +143,7 @@ func (ws *WritingState) SetExperimentStateLabel(timestamp time.Time, stateLabel 
 
 func (ws *WritingState) setExperimentStateLabel(timestamp time.Time, stateLabel string) error {
 	if ws.experimentStateFile == nil {
-		// create state file if neccesary
+		// create state file if necessary
 		var err error
 		ws.experimentStateFile, err = os.Create(ws.ExperimentStateFilename)
 		if err != nil {

@@ -24,7 +24,7 @@ type TriggerCounter struct {
 	stepDuration time.Duration // how long each trigger counting step should last
 	sampleRate   float64
 	keyTime      time.Time  // the time of one recent correspondence between time and FrameIndex
-	keyFrame     FrameIndex // keyFrame occured at keyTime to the best of our knowledge
+	keyFrame     FrameIndex // keyFrame occurred at keyTime to the best of our knowledge
 	initialized  bool
 	messages     []triggerCounterMessage
 }
