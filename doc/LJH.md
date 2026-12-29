@@ -11,7 +11,7 @@ The header is somewhat fragile (it would have been better written in YAML or TOM
 
 ### Header Notes:
 
-* Lines begining with `#` are usually ignored.
+* Lines beginning with `#` are usually ignored.
 * `#End of Header` marks the end of the header and the beginning of the binary data.
 * `#End of Description` has special meaning if `System description of this File:` has been read.
 * Newlines are the newlines of the digitizing computer. The interpreting program must accept LF, CR, or CRLF.
@@ -86,7 +86,7 @@ blah
 blah
 #End of Description
 ```
-This is a multiline comment. Once the ''Description of this File:'' line is read, all following lines are concantenated until ''#End of Description'' is read.
+This is a multiline comment. Once the ''Description of this File:'' line is read, all following lines are concatenated until ''#End of Description'' is read.
 
 Again, this is ignored by programs that read LJH files.
 

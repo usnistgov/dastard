@@ -167,7 +167,7 @@ DASTARD is a back-end program written in Go. It handles the "server" aspects of 
 
 We envision future control clients other than Dastard-commander. They should enable commanding from, for example, the beamline control system of a synchrotron.
 
-Futher reading:
+Further reading:
 * [DASTARD.md](doc/DASTARD.md): info about Dastard internals (very technical!)
 * [BINARY_FORMATS.md](doc/BINARY_FORMATS.md): info about the binary data packets sent by Dastard (very technical!)
 

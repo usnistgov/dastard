@@ -56,9 +56,9 @@ func EnumerateLanceroDevices() (devices []int, err error) {
 // * lancero_user -- for SOPC slaves on the target user bus
 // * lancero_control -- for Lancero SGDMA internal registers
 // * lancero_events -- for the interrupt event character device,
-//                     which provides a sychronous blocking read().
+//                     which provides a synchronous blocking read().
 // * lancero_sgdma -- for the SGDMA character device, which provides
-//                    asynchronous and sychronous blocking read/write().
+//                    asynchronous and synchronous blocking read/write().
 
 type lanceroDevice struct {
 	FileUser        *os.File // talks to FPGA user SOPC/Qsys slave registers
@@ -169,7 +169,7 @@ func (dev *lanceroDevice) readEvents() (uint32, error) {
 	go func() {
 		result := make([]byte, 4)
 		// Galen observed this call blocking, and leading to need for reboot
-		// SetDeadline doesn't actualy seem to work, so double
+		// SetDeadline doesn't actually seem to work, so double
 		// up with a manual channel based deadline
 		dev.FileEvents.SetDeadline(time.Now().Add(3 * time.Second))
 		n, err := dev.FileEvents.Read(result)

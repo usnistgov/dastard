@@ -4,7 +4,7 @@ import (
 	"math"
 )
 
-// Mix performns the mix for lancero data and retards the raw data stream by
+// Mix performs the mix for lancero data and retards the raw data stream by
 // one sample so it can be mixed with the appropriate error sample. This corrects
 // for a poor choice in the TDM firmware design, but so it goes.
 //

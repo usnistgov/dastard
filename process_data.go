@@ -288,7 +288,7 @@ func (dsp *DataStreamProcessor) AnalyzeData(records []*DataRecord) {
 			rec.modelCoefs = make([]float64, nbases)
 			mat.Col(rec.modelCoefs, 0, &modelCoefs)
 
-			// calculate and asign StdDev
+			// calculate and assign StdDev
 			residualSlice := make([]float64, len(rec.data))
 			mat.Col(residualSlice, 0, &residual)
 			rec.residualStdDev = stdDev(residualSlice)

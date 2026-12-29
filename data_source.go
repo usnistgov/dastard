@@ -582,13 +582,13 @@ func (ds *AnySource) HandleDataDrop(droppedFrames, firstFrameIndex int) error {
 	return nil
 }
 
-// HandleExternalTriggers writes external trigger to a file, creates that file if neccesary, and sends out messages
+// HandleExternalTriggers writes external trigger to a file, creates that file if necessary, and sends out messages
 // with the number of external triggers observed
 func (ds *AnySource) HandleExternalTriggers(externalTriggerRowcounts []int64) error {
 	if ds.writingState.externalTriggerFileBufferedWriter == nil &&
 		len(externalTriggerRowcounts) > 0 &&
 		ds.writingState.ExternalTriggerFilename != "" {
-		// setup external trigger file if neccesary
+		// setup external trigger file if necessary
 		var err error
 		ds.writingState.externalTriggerFile, err = os.Create(ds.writingState.ExternalTriggerFilename)
 		if err != nil {
@@ -658,7 +658,7 @@ func makeDirectory(basepath string) (string, error) {
 
 // WriteControl changes the data writing start/stop/pause/unpause state
 // For (WriteLJH22 == true) and/or (WriteLJH3 == true), all channels will have writing enabled
-// For (WriteOFF == true), only chanels with projectors set will have writing enabled
+// For (WriteOFF == true), only channels with projectors set will have writing enabled
 func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 	requestStr := strings.ToUpper(config.Request)
 	switch {
@@ -672,7 +672,7 @@ func (ds *AnySource) WriteControl(config *WriteControlConfig) error {
 		if len(config.Request) > 7 {
 			// validate format of command "UNPAUSE label"
 			if config.Request[7:8] != " " || len(config.Request) == 8 {
-				return fmt.Errorf("request format invalid. got::\n%v\nwant someting like: \"UNPAUSE label\"", config.Request)
+				return fmt.Errorf("request format invalid. got::\n%v\nwant something like: \"UNPAUSE label\"", config.Request)
 			}
 			stateLabel := config.Request[8:]
 			if err := ds.SetExperimentStateLabel(time.Now(), stateLabel); err != nil {
@@ -966,7 +966,7 @@ func (ds *AnySource) PrepareRun(Npresamples int, Nsamples int) error {
 			if channelIndex < ds.nchan {
 				tsptrs[channelIndex] = &(fts[i].TriggerState)
 				tsptrs[channelIndex].EdgeMulti = false // fix for issue 271
-				// won't be neccesary if we get rid of the old EMT fields used for rpc compatability
+				// won't be necessary if we get rid of the old EMT fields used for rpc compatibility
 				// basically EMTState is not saved, so it has threshold = 0
 				// so if we come back with EdgeMulti=true
 				// then we trigger on every sample, and it crashes
@@ -1223,7 +1223,7 @@ func (stream *DataStream) AppendSegment(segment *DataSegment) {
 	stream.signed = segment.signed
 	// There are multiple sources of truth on whether something is signed.
 	// This syncs with segment.signed, which comes from deep in a datasource,
-	// but there is also AnySource.signed which seems indepdendent (?)
+	// but there is also AnySource.signed which seems independent (?)
 	stream.samplesSeen += len(segment.rawData)
 }
 

@@ -2,7 +2,7 @@ package dastard
 
 import "fmt"
 
-// PhaseUnwrapper makes phase values continous by adding integers multiples of 2π phase as needed.
+// PhaseUnwrapper makes phase values continuous by adding integer multiples of 2π phase as needed.
 // It also optionally inverts channels' data.
 type PhaseUnwrapper struct {
 	lastVal       uint16

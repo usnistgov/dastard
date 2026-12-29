@@ -125,7 +125,7 @@ func (dev *RoachDevice) samplePacket() error {
 // We should bundle these up into larger blocks and send these more like 10-100
 // times per second.
 func (dev *RoachDevice) readPackets(nextBlock chan *dataBlock) {
-	// The packetBundleTime is how much data is bundled together before futher
+	// The packetBundleTime is how much data is bundled together before further
 	// processing. The packetKeepaliveTime is how long we wait for even one packet
 	// before declaring the ROACH source dead.
 	const packetBundleTime = 100 * time.Millisecond

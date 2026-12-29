@@ -282,7 +282,7 @@ func (sps *SimPulseSource) StartRun() error {
 // an error in blocking read should change the state of the source such that
 // the next call to blocking read will return io.EOF
 // then source.Stop() will be called.
-// the source should be able to be restatrted after this
+// the source should be able to be restarted after this
 // ErroringSource needs to exist in dastard (not just in tests) so that
 // it can be exposed through the RPC server to test that the RPC server
 // recovers properly as well
